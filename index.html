@@ -1,0 +1,1088 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>鼠笼饮食饮水记录</title>
+<meta name="theme-color" content="#0d6b5b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="鼠笼记录">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<script src="firebase-config.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+/* Layout idea: lab notebook on a phone — one column, sticky header with back button, cards per cage, numbers set in mono. */
+:root{
+  --bg:#f3f5f2; --surface:#ffffff; --ink:#18211f; --muted:#5f6b67; --line:#dde3df;
+  --accent:#0d6b5b; --accent-soft:#e1f0ec;
+  --food:#a8650f; --food-soft:#fbf0de; --water:#1f63a8; --water-soft:#e3eefa;
+  --ok:#2c7a3f; --warn:#b26a00; --bad:#b42318; --bad-soft:#fde8e6;
+  --display:"IBM Plex Sans","PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
+  --body:"IBM Plex Sans","PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#111615; --surface:#1a211f; --ink:#e6ece9; --muted:#9aa8a3; --line:#2c3633;
+    --accent:#4fc2a8; --accent-soft:#183a33;
+    --food:#e3a14a; --food-soft:#3a2a12; --water:#6aa9ec; --water-soft:#14273d;
+    --ok:#62c27a; --warn:#e6a23c; --bad:#f07167; --bad-soft:#3d1c19;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#111615; --surface:#1a211f; --ink:#e6ece9; --muted:#9aa8a3; --line:#2c3633;
+  --accent:#4fc2a8; --accent-soft:#183a33;
+  --food:#e3a14a; --food-soft:#3a2a12; --water:#6aa9ec; --water-soft:#14273d;
+  --ok:#62c27a; --warn:#e6a23c; --bad:#f07167; --bad-soft:#3d1c19;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.45;-webkit-text-size-adjust:100%}
+button,input,select,textarea{font:inherit;color:inherit}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+header.bar{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--line);
+  padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;align-items:center;gap:10px}
+header.bar h1{font-family:var(--display);font-size:18px;margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+header.bar .sub{font-size:12px;color:var(--muted);font-weight:400}
+.iconbtn{border:1px solid var(--line);background:var(--surface);border-radius:10px;min-width:40px;height:40px;padding:0 10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;font-size:14px}
+.iconbtn:focus-visible,.btn:focus-visible,.card:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main{padding:14px 16px calc(env(safe-area-inset-bottom) + 40px);max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px}
+button.card{width:100%;text-align:left;cursor:pointer;display:block}
+button.card:active{transform:scale(.995)}
+.row{display:flex;align-items:center;gap:8px}
+.between{justify-content:space-between}
+.wrap{flex-wrap:wrap}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.tiny{font-size:12px}
+h2{font-family:var(--display);font-size:15px;margin:4px 0 0;font-weight:600;letter-spacing:.02em;color:var(--muted)}
+h3{margin:0;font-size:17px;font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:500;white-space:nowrap;border:1px solid transparent}
+.pill.ok{background:var(--accent-soft);color:var(--accent)}
+.pill.due{background:var(--food-soft);color:var(--food)}
+.pill.bad{background:var(--bad-soft);color:var(--bad)}
+.pill.plain{border-color:var(--line);color:var(--muted)}
+.stripe{border-left:4px solid var(--accent)}
+.stripe.bad{border-left-color:var(--bad)} .stripe.due{border-left-color:var(--food)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+input.in,select.in,textarea.in{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px 12px;font-size:18px;width:100%;min-height:46px}
+input.in.num{font-family:var(--mono)}
+input.in:disabled{opacity:.55}
+textarea.in{font-size:15px;min-height:60px}
+.sec{border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.sec.food{background:var(--food-soft)} .sec.water{background:var(--water-soft)}
+.sec h4{margin:0;font-size:15px;display:flex;align-items:center;justify-content:space-between}
+.sec.food h4{color:var(--food)} .sec.water h4{color:var(--water)}
+.toggle{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);font-weight:400;cursor:pointer}
+.toggle input{width:20px;height:20px;accent-color:var(--accent)}
+.btn{border:0;border-radius:12px;padding:13px 16px;font-weight:600;cursor:pointer;font-size:16px;background:var(--accent);color:#fff;width:100%}
+:root[data-theme="dark"] .btn{color:#0b1a17}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .btn{color:#0b1a17}}
+.btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
+.btn.danger{background:transparent;color:var(--bad);border:1px solid var(--bad)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:14px}
+.kv dt{color:var(--muted)} .kv dd{margin:0;text-align:right}
+.result{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}
+.result div{background:var(--surface);border-radius:8px;padding:6px 2px}
+.result b{display:block;font-family:var(--mono);font-size:16px;font-weight:600}
+.result span{font-size:11px;color:var(--muted)}
+.hint{border-radius:10px;padding:10px 12px;font-size:14px;background:var(--surface);border:1px dashed var(--line)}
+.hint.alert{border:1px solid var(--bad);background:var(--bad-soft);color:var(--bad);font-weight:600}
+.hint.good{border-style:solid;border-color:var(--accent);color:var(--accent)}
+.ref{font-family:var(--mono);font-size:24px;font-weight:600;color:var(--food)}
+.list{display:flex;flex-direction:column;gap:8px}
+.hist{font-size:14px}
+.hist .r{display:flex;justify-content:space-between;gap:8px}
+.tag{font-size:11px;padding:1px 6px;border-radius:6px;background:var(--bg);color:var(--muted);border:1px solid var(--line)}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center;font-size:13px}
+.cal .h{color:var(--muted);font-size:11px;padding:2px 0}
+.cal button{border:0;background:transparent;border-radius:8px;padding:6px 0 8px;cursor:pointer;position:relative;font-family:var(--mono)}
+.cal button.out{opacity:.3}
+.cal button.today{outline:1.5px solid var(--ink);outline-offset:-1.5px}
+.cal button.done::after{content:"";position:absolute;left:50%;bottom:3px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--accent)}
+.cal button.due{background:var(--food-soft);color:var(--food);font-weight:600}
+.cal button.sel{background:var(--accent);color:#fff}
+.mouse-row{display:grid;grid-template-columns:1fr 110px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.mouse-row:last-child{border-bottom:0}
+.linkbtn{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font-weight:600;text-align:left;font-size:16px}
+.banner{border-radius:12px;padding:10px 12px;font-size:14px;background:var(--food-soft);color:var(--food)}
+.banner.err{background:var(--bad-soft);color:var(--bad)}
+details summary{cursor:pointer;color:var(--muted);font-size:14px;padding:4px 0}
+.modal-wrap{position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:flex-end;justify-content:center;z-index:50}
+.modal{background:var(--surface);border-radius:16px 16px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px);width:100%;max-width:640px;max-height:88%;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 20px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;z-index:60;max-width:90%}
+svg.spark{width:100%;height:90px;display:block}
+.tblwrap{overflow-x:auto}
+table.t{border-collapse:collapse;width:100%;font-size:13px}
+table.t td,table.t th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+table.t th:first-child,table.t td:first-child{text-align:left}
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header class="bar" id="bar"></header>
+<main id="app"><div class="card muted">正在连接数据库…</div></main>
+<div id="modal-root"></div>
+
+<script>
+/* ============ pure helpers (calculation) ============ */
+const DAY = 86400000;
+const iso = d => { const x = new Date(d); return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0'); };
+const parseD = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+const diffDays = (a,b) => Math.round((parseD(b) - parseD(a)) / DAY);
+const addDays = (s,n) => iso(new Date(parseD(s).getTime() + n*DAY));
+const todayISO = () => iso(new Date());
+const md = s => s ? s.slice(5) : '';
+const r1 = x => x == null || !isFinite(x) ? null : Math.round(x*10)/10;
+const r2 = x => x == null || !isFinite(x) ? null : Math.round(x*100)/100;
+const fmt = (x, d=1) => x == null || !isFinite(x) ? '–' : (d===2 ? r2(x) : r1(x)).toString();
+const toNum = v => { if (v == null) return null; const s = String(v).trim().replace(',', '.'); if (s === '') return null; const n = Number(s); return isFinite(n) ? n : null; };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const WATER_PER_MOUSE = 70;   // g: below this × mice → change water
+const ADD_DOWN = 30, ADD_UP = 40;
+
+/** Compute one period ending at `date` for a cage's records map.
+ *  `rec` can be passed to preview an unsaved entry. */
+function calcPeriod(records, date, rec) {
+  rec = rec || records[date];
+  const dates = Object.keys(records).filter(d => d < date).sort();
+  const prevDate = dates[dates.length-1] || null;
+  const prev = prevDate ? records[prevDate] : null;
+  const days = prevDate ? diffDays(prevDate, date) : null;
+  const n = rec && rec.n ? rec.n : null;
+  const one = (consumedOverride, prevAfter, remain) => {
+    let c = null;
+    if (consumedOverride != null) c = consumedOverride;
+    else if (prevAfter != null && remain != null) c = prevAfter - remain;
+    const perMouse = c != null && n ? c / n : null;
+    const perDay = perMouse != null && days ? perMouse / days : null;
+    const week = perDay != null ? perDay * 7 : null;
+    const cageWeek = c != null && days ? c / days * 7 : null;
+    return { cage: c, perMouse, perDay, week, cageWeek };
+  };
+  return {
+    prevDate, days, n,
+    food: one(rec && rec.fi != null ? rec.fi : null, prev ? prev.fa : null, rec ? rec.fr : null),
+    water: one(rec && rec.wi != null ? rec.wi : null, prev ? prev.wa : null, rec ? rec.wr : null),
+  };
+}
+
+/** Reference after-fill weight for food: this period's per-mouse weekly estimate × mice now,
+ *  +40 g if intake rose vs the previous period, else +30 g. */
+function foodReference(records, date, rec, nNow) {
+  const cur = calcPeriod(records, date, rec);
+  if (cur.food.week == null || cur.food.week <= 0) return null;
+  let trend = null, prevWeek = null;
+  if (cur.prevDate) {
+    const p = calcPeriod(records, cur.prevDate);
+    prevWeek = p.food.week;
+    if (prevWeek != null) trend = cur.food.week > prevWeek + 0.05 ? 'up' : (cur.food.week < prevWeek - 0.05 ? 'down' : 'flat');
+  }
+  const add = trend === 'up' ? ADD_UP : ADD_DOWN;
+  const n = nNow || cur.n;
+  const base = cur.food.week * n;
+  return { target: base + add, base, add, trend, week: cur.food.week, prevWeek, n };
+}
+</script>
+
+<script>
+/* ============ state + Firebase ============ */
+const FB_VER = '10.12.2';
+const FB = n => `https://www.gstatic.com/firebasejs/${FB_VER}/firebase-${n}.js`;
+const S = { groups:{}, cages:{}, mice:{}, loaded:{groups:false,cages:false,mice:false}, me:null, isAdmin:false, canWrite:true,
+  db:null, err:null, authState:'loading', authUser:null, pending:false, online:navigator.onLine, members:{} };
+let view = { v:'home' };
+const stack = [];
+let calMonth = todayISO().slice(0,7);
+let calSel = null;
+let F = null;                // firebase modules
+let unsubs = [];
+
+const $ = (sel, el=document) => el.querySelector(sel);
+function toast(msg){ const t=document.createElement('div'); t.className='toast'; t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(), 2800); }
+
+function go(v){ stack.push(view); view = v; render(true); window.scrollTo(0,0); }
+function back(){ view = stack.pop() || {v:'home'}; render(true); window.scrollTo(0,0); }
+
+function activeMice(cid){ return Object.entries(S.mice).filter(([,m]) => m.cage === cid && !m.end).sort((a,b)=>a[1].code.localeCompare(b[1].code)); }
+function allMice(cid){ return Object.entries(S.mice).filter(([,m]) => m.cage === cid).sort((a,b)=>a[1].code.localeCompare(b[1].code)); }
+function cagesOf(gid, archived){ return Object.entries(S.cages).filter(([,c]) => (c.group||'other') === gid && !!c.archived === !!archived).sort((a,b)=>a[1].code.localeCompare(b[1].code)); }
+function lastDate(c){ const ds = Object.keys(c.records||{}).sort(); return ds[ds.length-1] || null; }
+function shortCode(code){ const m = /^STNM0-0*(\d+)$/.exec(code); return m ? m[1].padStart(3,'0') : code; }
+
+function cageStatus(c){
+  const last = lastDate(c), t = todayISO();
+  if (!last) return { cls:'due', text:'还没有记录', due:null };
+  const due = addDays(last, 7);
+  const d = diffDays(t, due);
+  if (d < 0) return { cls:'bad', text:`逾期 ${-d} 天`, due, last };
+  if (d === 0) return { cls:'due', text:'今天换粮', due, last };
+  return { cls:'ok', text:`✓ ${md(last)} 已填`, due, last };
+}
+function expWeek(c){
+  if (!c.dietStart) return null;
+  const g = S.groups[c.group] || {}; const total = g.weeks || 22;
+  const wk = Math.floor(diffDays(c.dietStart, todayISO())/7) + 1;
+  return { wk, total, end: addDays(c.dietStart, total*7) };
+}
+
+/* Small wrapper so the rest of the app keeps one simple API:
+   doc(path).set(data) replaces the document; doc(path).update(data) merges nested objects field by field. */
+function makeDb(fs){
+  const { doc, setDoc, updateDoc, getDoc, collection, onSnapshot, FieldPath } = F.fs;
+  const ref = p => doc(fs, ...p.split('/'));
+  const flatten = (obj, pre=[], out=[]) => {
+    for (const [k,v] of Object.entries(obj)){
+      if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) flatten(v, pre.concat(k), out);
+      else out.push(new FieldPath(...pre, k), v);
+    }
+    return out;
+  };
+  return {
+    doc: p => ({
+      set: d => setDoc(ref(p), d),
+      update: d => { const a = flatten(d); return updateDoc(ref(p), a[0], a[1], ...a.slice(2)); },
+      get: async () => { const s = await getDoc(ref(p)); return { exists: s.exists(), data: () => s.data() }; },
+    }),
+    collection: name => ({ onSnapshot: (cb, err) => onSnapshot(collection(fs, name), { includeMetadataChanges: true }, snap => cb({
+      docs: snap.docs.map(d => ({ id: d.id, data: () => d.data() })),
+      metadata: { fromCache: snap.metadata.fromCache, hasPendingWrites: snap.metadata.hasPendingWrites } }), err) }),
+  };
+}
+
+async function init(){
+  const cfg = window.FIREBASE_CONFIG;
+  if (!cfg || !cfg.apiKey || String(cfg.apiKey).includes('在这里')){
+    S.authState = 'noconfig'; render(true); return;
+  }
+  try {
+    const [app, auth, fs] = await Promise.all([import(FB('app')), import(FB('auth')), import(FB('firestore'))]);
+    F = { app, auth, fs };
+  } catch(e){ S.authState = 'offline-first'; render(true); return; }
+  const fbApp = F.app.initializeApp(cfg);
+  let fsdb;
+  try { fsdb = F.fs.initializeFirestore(fbApp, { ignoreUndefinedProperties: true, localCache: F.fs.persistentLocalCache({ tabManager: F.fs.persistentMultipleTabManager() }) }); }
+  catch(e){ fsdb = F.fs.getFirestore(fbApp); }
+  S.db = makeDb(fsdb);
+  S.auth = F.auth.getAuth(fbApp);
+  F.auth.onAuthStateChanged(S.auth, async u => {
+    unsubs.forEach(f => f()); unsubs = [];
+    S.authUser = u;
+    if (!u){ S.authState = 'signedout'; render(true); return; }
+    await u.reload().catch(()=>{});
+    if (!u.emailVerified){ S.authState = 'verify'; render(true); return; }
+    S.me = (u.email || '').toLowerCase();
+    S.isAdmin = (window.ADMIN_EMAILS || []).map(x => x.toLowerCase()).includes(S.me);
+    S.authState = 'in'; S.loaded = {groups:false,cages:false,mice:false}; S.err = null;
+    subscribeAll();
+    render(true);
+  });
+  window.addEventListener('online', () => { S.online = true; render(false); });
+  window.addEventListener('offline', () => { S.online = false; render(false); });
+}
+function subscribeAll(){
+  const timer = setTimeout(() => { if (!allLoaded() && !Object.keys(S.cages).length){ S.err = '暂时连不上数据库（没有网络？）。联网后会自动加载。'; render(true); } }, 10000);
+  const sub = (name) => unsubs.push(S.db.collection(name).onSnapshot(snap => {
+    const o = {}; snap.docs.forEach(d => o[d.id] = d.data()); S[name] = o;
+    S.loaded[name] = true;
+    S.pending = snap.metadata.hasPendingWrites;
+    if (allLoaded()){ clearTimeout(timer); if (S.err) S.err = null; }
+    render(false);
+  }, err => {
+    clearTimeout(timer);
+    if (err && err.code === 'permission-denied'){ S.authState = 'notmember'; render(true); return; }
+    S.err = '数据库错误：' + ((err && err.code) || err) + '。请刷新页面。'; render(true);
+  }));
+  sub('groups'); sub('cages'); sub('mice');
+}
+const allLoaded = () => S.loaded.groups && S.loaded.cages && S.loaded.mice;
+
+/* Writes apply to the local cache at once and sync later; while offline the promise
+   only settles after the server answers, so don't wait for it longer than a moment. */
+async function write(fn, okMsg){
+  if (!S.canWrite){ toast('你没有修改权限'); return false; }
+  const p = Promise.resolve().then(fn);
+  const r = await Promise.race([p.then(() => 'ok', e => e), new Promise(res => setTimeout(() => res('queued'), 2500))]);
+  if (r === 'ok'){ if (okMsg) toast(okMsg); return true; }
+  if (r === 'queued'){ toast((okMsg ? okMsg + '：' : '') + '已存到本机，联网后自动同步'); p.catch(e => toast('同步失败：' + ((e && e.code) || e))); return true; }
+  const code = r && r.code;
+  if (code === 'permission-denied') toast('没有权限：请让管理员把你的邮箱加入成员名单');
+  else if (code === 'not-found') toast('这条数据已被删除，请返回刷新');
+  else toast('保存失败：' + (code || (r && r.message) || r));
+  return false;
+}
+
+/* ---------- auth screens ---------- */
+function authView(app){
+  const st = S.authState;
+  setBar('鼠笼饮食饮水记录');
+  if (st === 'loading'){ app.innerHTML = '<div class="card muted">正在加载…</div>'; return; }
+  if (st === 'noconfig'){ app.innerHTML = '<div class="banner err">还没有填写 Firebase 设置。请按《设置指南》第 5 步，把配置粘贴到 firebase-config.js。</div>'; return; }
+  if (st === 'offline-first'){ app.innerHTML = '<div class="banner err">第一次打开需要联网。联网后刷新页面。</div>'; return; }
+  if (st === 'verify'){
+    app.innerHTML = `<section class="card"><h3>请先验证邮箱</h3><p class="small muted">验证邮件已发到 <b>${esc(S.authUser.email)}</b>。点邮件里的链接后，回到这里点“我已验证”。没收到的话看看垃圾邮件。</p>
+      <div class="row" style="gap:8px"><button class="btn" id="vdone">我已验证</button></div>
+      <div class="row" style="gap:8px;margin-top:8px"><button class="btn ghost" id="vresend">重新发送邮件</button><button class="btn ghost" id="vout">退出</button></div></section>`;
+    $('#vdone').onclick = async () => { await S.authUser.reload(); if (S.authUser.emailVerified){ await S.authUser.getIdToken(true); location.reload(); } else toast('还没有验证成功'); };
+    $('#vresend').onclick = async () => { try { await F.auth.sendEmailVerification(S.authUser); toast('已重新发送'); } catch(e){ toast(authErr(e)); } };
+    $('#vout').onclick = () => F.auth.signOut(S.auth);
+    return;
+  }
+  if (st === 'notmember'){
+    app.innerHTML = `<section class="card"><h3>还没有访问权限</h3><p class="small muted">你的账号 <b>${esc(S.me)}</b> 还不在实验室成员名单里。请把这个邮箱发给管理员，加入后刷新页面即可。</p>
+      <div class="row" style="gap:8px"><button class="btn" id="nmr">刷新</button><button class="btn ghost" id="nmo">退出</button></div></section>`;
+    $('#nmr').onclick = () => location.reload(); $('#nmo').onclick = () => F.auth.signOut(S.auth);
+    return;
+  }
+  // signed out: login / register / reset
+  const mode = view.authMode || 'login';
+  app.innerHTML = `<section class="card">
+    <h3>${mode === 'login' ? '登录' : mode === 'register' ? '注册账号' : '重设密码'}</h3>
+    <form id="af" style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
+      <label class="f" for="a-email">邮箱<input class="in" id="a-email" type="email" autocomplete="email" required></label>
+      ${mode !== 'reset' ? `<label class="f" for="a-pw">密码${mode === 'register' ? '（至少 6 位）' : ''}<input class="in" id="a-pw" type="password" autocomplete="${mode==='login'?'current-password':'new-password'}" required minlength="6"></label>` : ''}
+      <button class="btn" type="submit">${mode === 'login' ? '登录' : mode === 'register' ? '注册' : '发送重设邮件'}</button>
+    </form>
+    <div class="row wrap" style="gap:14px;margin-top:12px">
+      ${mode !== 'login' ? '<button class="linkbtn small" data-m="login">已有账号，去登录</button>' : '<button class="linkbtn small" data-m="register">第一次使用？注册</button><button class="linkbtn small" data-m="reset">忘记密码</button>'}
+    </div></section>
+    <div class="small muted">只有加入实验室成员名单的邮箱才能看到和填写数据。</div>`;
+  app.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { view.authMode = b.dataset.m; render(true); });
+  $('#af').onsubmit = async e => {
+    e.preventDefault();
+    const email = $('#a-email').value.trim(), pw = $('#a-pw') ? $('#a-pw').value : '';
+    try {
+      if (mode === 'login') await F.auth.signInWithEmailAndPassword(S.auth, email, pw);
+      else if (mode === 'register'){ const cr = await F.auth.createUserWithEmailAndPassword(S.auth, email, pw); await F.auth.sendEmailVerification(cr.user); }
+      else { await F.auth.sendPasswordResetEmail(S.auth, email); toast('重设密码的邮件已发送'); view.authMode = 'login'; render(true); }
+    } catch(err){ toast(authErr(err)); }
+  };
+}
+function authErr(e){
+  const c = (e && e.code) || '';
+  return ({ 'auth/invalid-credential':'邮箱或密码不对', 'auth/wrong-password':'密码不对', 'auth/user-not-found':'这个邮箱还没注册',
+    'auth/email-already-in-use':'这个邮箱已经注册过，请直接登录', 'auth/weak-password':'密码至少 6 位', 'auth/invalid-email':'邮箱格式不对',
+    'auth/network-request-failed':'网络不通，请联网后再试', 'auth/too-many-requests':'尝试次数太多，请稍后再试' })[c] || ('出错了：' + (c || e));
+}
+</script>
+
+<script>
+/* ============ rendering ============ */
+function setBar(title, sub, opts={}){
+  const bar = $('#bar');
+  bar.innerHTML = `${stack.length ? '<button class="iconbtn" id="backbtn" aria-label="返回">‹ 返回</button>' : ''}
+    <h1>${esc(title)}${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</h1>${opts.right || ''}`;
+  const b = $('#backbtn'); if (b) b.onclick = back;
+  if (opts.bind) opts.bind(bar);
+}
+
+function render(full){
+  const app = $('#app');
+  if (S.authState !== 'in'){ authView(app); return; }
+  if (S.err && !allLoaded()){ setBar('鼠笼饮食饮水记录'); app.innerHTML = `<div class="banner err">${esc(S.err)}</div>`; return; }
+  if (!allLoaded() && !Object.keys(S.cages).length){ setBar('鼠笼饮食饮水记录'); app.innerHTML = '<div class="card muted">正在加载数据…</div>'; return; }
+  // views holding a form refresh only their live parts
+  if (!full && (view.v === 'cage' || view.v === 'mice') && view._built){ view.refresh && view.refresh(); return; }
+  view._built = false;
+  ({home:viewHome, group:viewGroup, cage:viewCage, mice:viewMice, mouse:viewMouse, archive:viewArchive, manage:viewManage}[view.v] || viewHome)(app);
+}
+
+/* ---------- home ---------- */
+function viewHome(app){
+  setBar('鼠笼饮食饮水记录', '今天 ' + todayISO() + (!S.online ? ' · 离线，数据存在本机' : S.pending ? ' · 正在同步…' : ''), { right: `<button class="iconbtn" id="exp" aria-label="导出 Excel">导出</button><button class="iconbtn" id="mng" aria-label="管理">管理</button>`,
+    bind: b => { $('#exp',b).onclick = openExport; $('#mng',b).onclick = () => go({v:'manage'}); } });
+  const nAct = gid => cagesOf(gid, false).length;
+  const groups = Object.entries(S.groups).sort((a,b)=>(nAct(b[0])>0)-(nAct(a[0])>0) || (a[1].order||9)-(b[1].order||9));
+  const active = Object.entries(S.cages).filter(([,c]) => !c.archived);
+  const nextDue = active.map(([,c]) => cageStatus(c).due).filter(Boolean).sort()[0];
+  const late = active.filter(([,c]) => cageStatus(c).cls === 'bad').length;
+  let html = '';
+  if (!S.online) html += '<div class="banner">现在没有网络。可以照常填写，数据先存在这台手机上，联网后自动同步。</div>';
+  if (S.isAdmin && !Object.keys(S.cages).length) html += '<div class="banner">数据库还是空的。点右上角“管理” → “导入数据”，选择迁移数据文件。</div>';
+  html += `<section class="card"><div class="row between wrap">
+      <div><div class="muted small">下次换粮 / 称重</div><div class="num" style="font-size:22px;font-weight:600">${nextDue ? esc(nextDue) + ' ' + weekday(nextDue) : '–'}</div></div>
+      <div class="row wrap">${late ? `<span class="pill bad">${late} 笼逾期</span>` : `<span class="pill ok">进行中 ${active.length} 笼</span>`}</div>
+    </div>${calendarHTML(active)}<div id="calinfo"></div></section>`;
+  html += '<h2>饮食类型</h2><div class="list">';
+  for (const [gid, g] of groups){
+    const cs = cagesOf(gid, false);
+    if (!cs.length && gid === 'other') continue;
+    const nm = cs.reduce((s,[cid]) => s + activeMice(cid).length, 0);
+    const st = cs.map(([,c]) => cageStatus(c).cls);
+    const bad = st.filter(x=>x==='bad').length, due = st.filter(x=>x==='due').length;
+    const ew = cs.map(([,c]) => expWeek(c)).filter(Boolean)[0];
+    html += `<button class="card stripe ${bad?'bad':due?'due':''}" data-g="${esc(gid)}">
+      <div class="row between"><h3>${esc(g.name)}</h3><span class="muted">›</span></div>
+      <div class="muted small">${esc(g.desc||'')}</div>
+      <div class="row wrap" style="margin-top:8px">
+        ${cs.length ? `<span class="pill plain">${cs.length} 笼 · ${nm} 只</span>` : '<span class="pill plain">目前没有进行中的笼子</span>'}
+        ${bad ? `<span class="pill bad">${bad} 笼逾期</span>` : ''}${due ? `<span class="pill due">${due} 笼今天/待填</span>` : ''}
+        ${cs.length && !bad && !due ? '<span class="pill ok">本周已填完</span>' : ''}
+        ${ew ? `<span class="pill plain">第 ${ew.wk}/${ew.total} 周</span>` : ''}
+      </div></button>`;
+  }
+  html += '</div>';
+  const nArch = Object.values(S.cages).filter(c => c.archived).length;
+  html += `<button class="btn ghost" id="arch">已结束的笼子（${nArch}）</button>`;
+  app.innerHTML = html;
+  app.querySelectorAll('[data-g]').forEach(b => b.onclick = () => go({v:'group', g:b.dataset.g}));
+  $('#arch').onclick = () => go({v:'archive'});
+  bindCalendar(active);
+}
+function weekday(s){ return '周' + '日一二三四五六'[parseD(s).getDay()]; }
+
+function calendarHTML(active){
+  const [y,m] = calMonth.split('-').map(Number);
+  const first = new Date(y, m-1, 1); const startDow = (first.getDay()+6)%7; // Monday first
+  const start = new Date(y, m-1, 1 - startDow);
+  const recDates = new Set(); const dueDates = new Set();
+  for (const [,c] of active){ Object.keys(c.records||{}).forEach(d => recDates.add(d)); const st = cageStatus(c); if (st.due) dueDates.add(st.due); }
+  const t = todayISO();
+  let h = `<div class="row between" style="margin:12px 0 6px"><button class="iconbtn" id="calprev" aria-label="上个月">‹</button>
+    <b class="num">${y} 年 ${m} 月</b><button class="iconbtn" id="calnext" aria-label="下个月">›</button></div><div class="cal">`;
+  h += '一二三四五六日'.split('').map(x => `<div class="h">${x}</div>`).join('');
+  for (let i=0;i<42;i++){
+    const d = iso(new Date(start.getTime() + i*DAY));
+    const cls = [d.slice(0,7)!==calMonth?'out':'', d===t?'today':'', recDates.has(d)?'done':'', dueDates.has(d)?'due':'', d===calSel?'sel':''].join(' ');
+    h += `<button class="${cls}" data-d="${d}" aria-label="${d}">${Number(d.slice(8))}</button>`;
+  }
+  h += '</div><div class="row wrap tiny muted" style="margin-top:8px;gap:12px"><span>● 已换粮记录</span><span style="color:var(--food)">■ 计划换粮日</span><span>□ 今天</span></div>';
+  return h;
+}
+function bindCalendar(active){
+  $('#calprev').onclick = () => { const [y,m]=calMonth.split('-').map(Number); calMonth = iso(new Date(y,m-2,1)).slice(0,7); render(true); };
+  $('#calnext').onclick = () => { const [y,m]=calMonth.split('-').map(Number); calMonth = iso(new Date(y,m,1)).slice(0,7); render(true); };
+  document.querySelectorAll('.cal button[data-d]').forEach(b => b.onclick = () => { calSel = calSel === b.dataset.d ? null : b.dataset.d; render(true); });
+  if (calSel){
+    const done = [], due = [];
+    for (const [,c] of Object.entries(S.cages)){ if ((c.records||{})[calSel]) done.push(shortCode(c.code)); }
+    for (const [,c] of active){ if (cageStatus(c).due === calSel) due.push(shortCode(c.code)); }
+    $('#calinfo').innerHTML = `<div class="hint small" style="margin-top:10px"><b class="num">${calSel}</b><br>
+      ${done.length ? '已记录：' + done.map(esc).join('、') : '这天没有记录'}${due.length ? '<br>计划换粮：' + due.map(esc).join('、') : ''}</div>`;
+  }
+}
+
+/* ---------- group: list of cages ---------- */
+function viewGroup(app){
+  const g = S.groups[view.g] || {name:'未知'};
+  setBar(g.name, g.desc, { right:'<button class="iconbtn" id="addc" aria-label="添加笼子">＋笼</button>', bind:b => $('#addc',b).onclick = () => openCageForm(null, view.g) });
+  const cs = cagesOf(view.g, false), arch = cagesOf(view.g, true);
+  let h = '';
+  if (!cs.length) h += '<div class="card muted">这个饮食类型目前没有进行中的笼子。点右上角“＋笼”添加。</div>';
+  h += '<div class="list">' + cs.map(([cid,c]) => cageCard(cid,c)).join('') + '</div>';
+  if (arch.length) h += `<details><summary>已结束的笼子（${arch.length}）</summary><div class="list" style="margin-top:8px">${arch.map(([cid,c]) => cageCard(cid,c)).join('')}</div></details>`;
+  app.innerHTML = h;
+  app.querySelectorAll('[data-c]').forEach(b => b.onclick = () => go({v:'cage', c:b.dataset.c}));
+}
+function cageCard(cid, c){
+  const st = cageStatus(c); const n = activeMice(cid).length; const ew = expWeek(c);
+  const last = lastDate(c); const p = last ? calcPeriod(c.records, last) : null;
+  return `<button class="card ${c.archived ? '' : 'stripe ' + st.cls}" data-c="${esc(cid)}">
+    <div class="row between"><h3 class="num">${esc(c.code)}</h3>${c.archived ? '<span class="pill plain">已结束</span>' : `<span class="pill ${st.cls}">${esc(st.text)}</span>`}</div>
+    <div class="row wrap small muted" style="margin-top:6px;gap:10px">
+      <span>${c.archived ? allMice(cid).length + ' 只（已结束）' : n + ' 只'}</span>
+      ${!c.archived && st.due ? `<span>下次 ${md(st.due)}</span>` : ''}
+      ${ew && !c.archived ? `<span>第 ${ew.wk}/${ew.total} 周</span>` : ''}
+      ${p && p.food.week != null ? `<span style="color:var(--food)">食 ${fmt(p.food.week)} g/只/周</span>` : ''}
+      ${p && p.water.week != null ? `<span style="color:var(--water)">水 ${fmt(p.water.week)} g/只/周</span>` : ''}
+    </div></button>`;
+}
+function viewArchive(app){
+  setBar('已结束的笼子');
+  const groups = Object.entries(S.groups).sort((a,b)=>(a[1].order||9)-(b[1].order||9));
+  let h = '';
+  for (const [gid,g] of groups){ const cs = cagesOf(gid, true); if (!cs.length) continue;
+    h += `<h2>${esc(g.name)}（${cs.length}）</h2><div class="list">${cs.map(([cid,c]) => cageCard(cid,c)).join('')}</div>`; }
+  app.innerHTML = h || '<div class="card muted">没有已结束的笼子。</div>';
+  app.querySelectorAll('[data-c]').forEach(b => b.onclick = () => go({v:'cage', c:b.dataset.c}));
+}
+</script>
+
+<script>
+/* ---------- cage: entry form + history ---------- */
+function viewCage(app){
+  const cid = view.c; const c = S.cages[cid];
+  if (!c){ setBar('笼子'); app.innerHTML = '<div class="card muted">找不到这个笼子。</div>'; return; }
+  const g = S.groups[c.group] || {};
+  setBar(c.code, g.name, { right:'<button class="iconbtn" id="cset" aria-label="笼子设置">设置</button>', bind:b => $('#cset',b).onclick = () => openCageForm(cid) });
+  // form state
+  if (!view.form) view.form = newForm(cid, todayISO());
+  const ew = expWeek(c);
+  app.innerHTML = `
+    <section class="card">
+      <div class="row between wrap">
+        <div class="row wrap" style="gap:6px" id="cage-chips"></div>
+        <button class="btn ghost" id="tomice" style="width:auto;padding:8px 12px">称体重 ›</button>
+      </div>
+      ${ew ? `<div class="small muted" style="margin-top:6px">饮食开始 ${esc(c.dietStart)} · 第 ${ew.wk}/${ew.total} 周 · 预计结束 ${esc(ew.end)}</div>` : ''}
+    </section>
+    <section class="card" id="formcard">
+      <div class="row between"><h3 id="formtitle"></h3><button class="linkbtn small" id="newbtn" hidden>改为新记录</button></div>
+      <div class="grid2" style="margin-top:10px">
+        <label class="f" for="f-date">换粮日期<input class="in num" type="date" id="f-date"></label>
+        <label class="f" for="f-n">笼内只数<input class="in num" id="f-n" inputmode="numeric"></label>
+      </div>
+      <div id="prevline" class="small muted" style="margin:8px 0"></div>
+      <div class="sec food">
+        <h4>饲料 <label class="toggle"><input type="checkbox" id="f-fskip">本周不加</label></h4>
+        <div class="grid2">
+          <label class="f" for="f-fr">剩余 (g)<input class="in num" id="f-fr" inputmode="decimal" autocomplete="off"></label>
+          <label class="f" for="f-fa">加料后总重 (g)<input class="in num" id="f-fa" inputmode="decimal" autocomplete="off"></label>
+        </div>
+        <div id="foodres"></div>
+      </div>
+      <div class="sec water" style="margin-top:10px">
+        <h4>饮水 <label class="toggle"><input type="checkbox" id="f-wskip">本周不换</label></h4>
+        <div class="grid2">
+          <label class="f" for="f-wr">剩余 (g)<input class="in num" id="f-wr" inputmode="decimal" autocomplete="off"></label>
+          <label class="f" for="f-wa">加水后总重 (g)<input class="in num" id="f-wa" inputmode="decimal" autocomplete="off"></label>
+        </div>
+        <div id="waterres"></div>
+      </div>
+      <label class="f" for="f-note" style="margin-top:10px">备注<textarea class="in" id="f-note" rows="2"></textarea></label>
+      <div class="row" style="margin-top:12px;gap:8px">
+        <button class="btn" id="save">保存</button>
+        <button class="btn danger" id="del" style="width:auto" hidden>删除</button>
+      </div>
+    </section>
+    <section class="card" id="trendcard"></section>
+    <h2>历史记录</h2>
+    <div class="list" id="history"></div>`;
+  $('#tomice').onclick = () => go({v:'mice', c:cid, date: view.form.date});
+  const F = id => $('#f-' + id);
+  const fill = () => {
+    const f = view.form;
+    F('date').value = f.date; F('n').value = f.n ?? ''; F('fr').value = f.fr ?? ''; F('fa').value = f.fa ?? '';
+    F('wr').value = f.wr ?? ''; F('wa').value = f.wa ?? ''; F('note').value = f.note ?? '';
+    F('fskip').checked = !!f.fSkip; F('wskip').checked = !!f.wSkip;
+    F('fa').disabled = !!f.fSkip; F('wa').disabled = !!f.wSkip;
+    $('#formtitle').textContent = f.editing ? `修改 ${f.date} 的记录` : '本次记录';
+    $('#del').hidden = !f.editing; $('#newbtn').hidden = !f.editing;
+    $('#save').textContent = f.editing ? '保存修改' : '保存';
+    if (!S.canWrite) app.querySelectorAll('#formcard input,#formcard textarea,#save').forEach(x => x.disabled = true);
+  };
+  const readForm = () => {
+    const f = view.form;
+    f.n = toNum(F('n').value); f.fr = toNum(F('fr').value); f.wr = toNum(F('wr').value);
+    f.fSkip = F('fskip').checked; f.wSkip = F('wskip').checked;
+    f.fa = f.fSkip ? f.fr : toNum(F('fa').value); f.wa = f.wSkip ? f.wr : toNum(F('wa').value);
+    if (f.fSkip) F('fa').value = f.fr ?? ''; if (f.wSkip) F('wa').value = f.wr ?? '';
+    F('fa').disabled = f.fSkip; F('wa').disabled = f.wSkip;
+    f.note = F('note').value;
+  };
+  ['n','fr','fa','wr','wa','note','fskip','wskip'].forEach(id => F(id).addEventListener('input', () => { readForm(); view.dirty = true; refreshPreview(); }));
+  ['fskip','wskip'].forEach(id => F(id).addEventListener('change', () => { readForm(); refreshPreview(); }));
+  F('date').addEventListener('change', () => {
+    const d = F('date').value; if (!d) return;
+    view.form = (S.cages[cid].records||{})[d] ? loadForm(cid, d) : Object.assign(newForm(cid, d), keepTyped(view.form));
+    fill(); refreshPreview();
+  });
+  $('#newbtn').onclick = () => { view.form = newForm(cid, todayISO()); if ((S.cages[cid].records||{})[view.form.date]) view.form = loadForm(cid, view.form.date); fill(); refreshPreview(); };
+  $('#save').onclick = () => saveRecord(cid);
+  $('#del').onclick = () => confirmBox(`删除 ${view.form.date} 的记录？`, '删除后，下一条记录的消耗量也会重新计算。', async () => {
+    const cur = S.cages[cid]; const recs = Object.assign({}, cur.records); delete recs[view.form.date];
+    const ok = await write(() => S.db.doc('cages/' + cid).set(Object.assign({}, cur, {records: recs})), '已删除');
+    if (ok){ view.form = newForm(cid, todayISO()); fill(); refreshPreview(); }
+  });
+  view.refresh = () => { refreshPreview(); };
+  fill(); refreshPreview();
+  view._built = true;
+}
+function keepTyped(f){ const o={}; ['fr','fa','wr','wa','fSkip','wSkip','note'].forEach(k => { if (f[k] != null && f[k] !== '') o[k]=f[k]; }); return o; }
+function newForm(cid, date){
+  const recs = (S.cages[cid]||{}).records || {};
+  if (recs[date]) return loadForm(cid, date);
+  const n = activeMice(cid).length || null;
+  return { date, n, fr:null, fa:null, wr:null, wa:null, fSkip:false, wSkip:false, note:'', editing:false };
+}
+function loadForm(cid, date){
+  const r = ((S.cages[cid] || {}).records || {})[date];
+  if (!r) return newForm(cid, date);
+  return { date, n:r.n ?? null, fr:r.fr ?? null, fa:r.fa ?? null, wr:r.wr ?? null, wa:r.wa ?? null,
+    fSkip: !!r.fSkip || (r.fa != null && r.fa === r.fr), wSkip: !!r.wSkip || (r.wa != null && r.wa === r.wr), note:r.note || '', editing:true };
+}
+
+function refreshPreview(){
+  const cid = view.c, c = S.cages[cid]; if (!c || !$('#foodres')) return;
+  const f = view.form; const recs = c.records || {};
+  // chips
+  const n = activeMice(cid).length; const st = cageStatus(c);
+  $('#cage-chips').innerHTML = `<span class="pill plain">${n} 只在笼</span>${c.archived ? '<span class="pill plain">已结束</span>' : `<span class="pill ${st.cls}">${esc(st.text)}</span>`}${st.due && !c.archived ? `<span class="pill plain">下次 ${md(st.due)}</span>` : ''}`;
+  const rec = { n:f.n, fr:f.fr, fa:f.fa, wr:f.wr, wa:f.wa };
+  // keep imported overrides when editing an imported record whose remaining didn't change
+  const orig = recs[f.date];
+  if (orig && orig.src === 'import'){ if (orig.fi != null && orig.fr === f.fr) rec.fi = orig.fi; if (orig.wi != null && orig.wr === f.wr) rec.wi = orig.wi; }
+  const p = calcPeriod(recs, f.date, rec);
+  const prevRec = p.prevDate ? recs[p.prevDate] : null;
+  $('#prevline').innerHTML = p.prevDate
+    ? `上次换粮 <b class="num">${esc(p.prevDate)}</b> → 间隔 <b class="num">${p.days}</b> 天 · 上次加后：饲料 <span class="num">${fmt(prevRec.fa,2)}</span> g，水 <span class="num">${fmt(prevRec.wa,1)}</span> g`
+    : '这是此笼的第一条记录：本次只记加后重量，下次才能算消耗。';
+  // food
+  let fh = '';
+  if (p.food.cage != null){
+    fh += resultGrid(p.food);
+    if (p.food.cage < 0) fh += '<div class="hint alert">消耗为负数：剩余比上次加后还多，请检查数字。</div>';
+  }
+  if (f.fr != null && p.prevDate){
+    const ref = foodReference(recs, f.date, rec, n || f.n);
+    if (ref){
+      const trendTxt = ref.trend === 'up' ? `比上期多（${fmt(ref.prevWeek)} → ${fmt(ref.week)} g/只/周），+${ref.add} g` : ref.trend === 'down' ? `比上期少（${fmt(ref.prevWeek)} → ${fmt(ref.week)}），+${ref.add} g` : ref.trend === 'flat' ? `与上期持平，+${ref.add} g` : `没有上期数据，默认 +${ref.add} g`;
+      fh += `<div class="hint"><div class="small muted">参考值：加料后总重</div><div class="ref">≈ ${fmt(ref.target)} g</div>
+        <div class="tiny muted">${fmt(ref.week)} g/只/周 × ${ref.n} 只 = ${fmt(ref.base)} g；${trendTxt}</div></div>`;
+      if (f.fr >= ref.target) fh += '<div class="hint good">剩余饲料已达到参考值，本周可以不加料。</div>';
+      else if (!f.fSkip && f.fa == null) fh += `<div class="tiny muted">需加约 <b class="num">${fmt(ref.target - f.fr)}</b> g</div>`;
+    }
+  }
+  $('#foodres').innerHTML = fh;
+  // water
+  let wh = '';
+  if (p.water.cage != null){ wh += resultGrid(p.water); if (p.water.cage < 0) wh += '<div class="hint alert">消耗为负数：请检查数字。</div>'; }
+  const nn = f.n || n;
+  if (f.wr != null && nn){
+    const lim = WATER_PER_MOUSE * nn;
+    wh += f.wr < lim ? `<div class="hint alert">剩余水 ${fmt(f.wr)} g ＜ ${WATER_PER_MOUSE} g × ${nn} 只 = ${lim} g，请换水。</div>`
+                     : `<div class="hint good">剩余水 ${fmt(f.wr)} g ≥ ${lim} g，本周无需换水。</div>`;
+  }
+  $('#waterres').innerHTML = wh;
+  renderTrend(cid); renderHistory(cid);
+}
+function resultGrid(x){
+  return `<div class="result">
+    <div><b>${fmt(x.cage)}</b><span>本期消耗 g/笼</span></div>
+    <div><b>${fmt(x.perMouse)}</b><span>每只 g</span></div>
+    <div><b>${fmt(x.perDay,2)}</b><span>每只日均 g</span></div>
+    <div><b>${fmt(x.week)}</b><span>每只周预估 g</span></div></div>`;
+}
+
+function renderTrend(cid){
+  const c = S.cages[cid]; const ds = Object.keys(c.records||{}).sort();
+  const pts = ds.map(d => { const p = calcPeriod(c.records, d); return { d, f:p.food.week, w:p.water.week }; }).filter(x => x.f != null || x.w != null);
+  const el = $('#trendcard'); if (!el) return;
+  if (pts.length < 2){ el.hidden = true; return; } el.hidden = false;
+  el.innerHTML = `<div class="row between"><h3 style="font-size:15px">每只周预估（g/只/周）</h3><span class="tiny muted">${md(pts[0].d)} – ${md(pts[pts.length-1].d)}</span></div>
+    ${spark(pts.map(p=>({x:p.d,y:p.f})), 'var(--food)', '饲料')}${spark(pts.map(p=>({x:p.d,y:p.w})), 'var(--water)', '饮水')}`;
+}
+function spark(pts, color, label){
+  const v = pts.filter(p => p.y != null && p.y >= 0); if (v.length < 2) return '';
+  const ys = v.map(p=>p.y); let lo = Math.min(...ys), hi = Math.max(...ys); if (hi - lo < 1){ hi += .5; lo -= .5; }
+  const W = 300, H = 70, L = 30, R = 46, T = 8, B = 10;
+  const X = i => L + i*(W-L-R)/(v.length-1), Y = y => T + (hi - y)*(H-T-B)/(hi-lo);
+  const path = v.map((p,i) => (i?'L':'M') + X(i).toFixed(1) + ' ' + Y(p.y).toFixed(1)).join(' ');
+  const area = path + ` L${X(v.length-1).toFixed(1)} ${H-B} L${L} ${H-B} Z`;
+  const last = v[v.length-1];
+  return `<svg class="spark" viewBox="0 0 ${W} ${H+8}" role="img" aria-label="${label}趋势">
+    <line x1="${L}" x2="${W-R}" y1="${Y(hi)}" y2="${Y(hi)}" stroke="var(--line)"/><line x1="${L}" x2="${W-R}" y1="${Y(lo)}" y2="${Y(lo)}" stroke="var(--line)"/>
+    <text x="${L-4}" y="${Y(hi)+4}" text-anchor="end" font-size="9" fill="var(--muted)" font-family="IBM Plex Mono">${fmt(hi)}</text>
+    <text x="${L-4}" y="${Y(lo)+4}" text-anchor="end" font-size="9" fill="var(--muted)" font-family="IBM Plex Mono">${fmt(lo)}</text>
+    <path d="${area}" fill="${color}" opacity=".12"/><path d="${path}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round"/>
+    <circle cx="${X(v.length-1)}" cy="${Y(last.y)}" r="3.2" fill="${color}"/>
+    <text x="${X(v.length-1)+6}" y="${Y(last.y)+4}" font-size="11" font-weight="600" fill="${color}" font-family="IBM Plex Mono">${fmt(last.y)}</text>
+    <text x="${L}" y="${H+7}" font-size="9" fill="var(--muted)">${label}</text></svg>`;
+}
+
+function renderHistory(cid){
+  const c = S.cages[cid]; const el = $('#history'); if (!el) return;
+  const ds = Object.keys(c.records||{}).sort().reverse();
+  if (!ds.length){ el.innerHTML = '<div class="card muted small">还没有记录。</div>'; return; }
+  el.innerHTML = ds.map(d => {
+    const r = c.records[d]; const p = calcPeriod(c.records, d);
+    const fSkip = r.fSkip || (r.fa != null && r.fa === r.fr), wSkip = r.wSkip || (r.wa != null && r.wa === r.wr);
+    return `<button class="card hist" data-d="${d}">
+      <div class="r"><b class="num">${d}</b><span class="muted small">${p.days != null ? p.days + ' 天' : '首条'} · ${r.n ?? '?'} 只 ${r.src==='import'?'<span class="tag">旧表导入</span>':''}</span></div>
+      <div class="r" style="color:var(--food)"><span>饲料 <span class="num">${fmt(r.fr,2)} → ${fmt(r.fa,2)}</span>${fSkip?' <span class="tag">未加</span>':''}</span>
+        <span class="num">${p.food.cage != null ? fmt(p.food.perDay,2) + ' g/只/天' : ''}</span></div>
+      <div class="r" style="color:var(--water)"><span>饮水 <span class="num">${fmt(r.wr)} → ${fmt(r.wa)}</span>${wSkip?' <span class="tag">未换</span>':''}</span>
+        <span class="num">${p.water.cage != null ? fmt(p.water.perDay,2) + ' g/只/天' : ''}</span></div>
+      ${r.note ? `<div class="small muted" style="margin-top:4px">${esc(r.note)}</div>` : ''}
+      ${r.by ? `<div class="tiny muted" data-uid="${esc(r.by)}"></div>` : ''}
+    </button>`; }).join('');
+  el.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { view.form = loadForm(cid, b.dataset.d); render(true); window.scrollTo({top:0, behavior:'smooth'}); });
+  el.querySelectorAll('[data-uid]').forEach(x => { const v = x.dataset.uid; x.textContent = '填写：' + (v.includes('@') ? v.split('@')[0] : '同事'); });
+
+}
+
+async function saveRecord(cid){
+  const f = view.form; const c = S.cages[cid];
+  if (!f.date){ toast('请选日期'); return; }
+  if (!f.n){ toast('请填写笼内只数'); return; }
+  if ([f.fr,f.fa,f.wr,f.wa].every(x => x == null)){ toast('至少填一个重量'); return; }
+  if (f.fa != null && f.fr != null && f.fa < f.fr && !f.fSkip){ toast('加料后总重不能小于剩余'); return; }
+  if (f.wa != null && f.wr != null && f.wa < f.wr && !f.wSkip){ toast('加水后总重不能小于剩余'); return; }
+  const rec = { n:f.n };
+  ['fr','fa','wr','wa'].forEach(k => { if (f[k] != null) rec[k] = f[k]; });
+  if (f.fSkip) rec.fSkip = true; if (f.wSkip) rec.wSkip = true;
+  if (f.note && f.note.trim()) rec.note = f.note.trim();
+  const orig = (c.records||{})[f.date];
+  if (orig && orig.src === 'import'){ rec.src = 'import'; if (orig.fi != null && orig.fr === rec.fr) rec.fi = orig.fi; if (orig.wi != null && orig.wr === rec.wr) rec.wi = orig.wi; }
+  if (S.me) rec.by = S.me; rec.at = new Date().toISOString();
+  let ok;
+  if (orig){ const recs = Object.assign({}, c.records, {[f.date]: rec}); ok = await write(() => S.db.doc('cages/' + cid).set(Object.assign({}, c, {records: recs})), '已保存修改'); }
+  else ok = await write(() => S.db.doc('cages/' + cid).update({ records: { [f.date]: rec } }), '已保存');
+  if (ok){ view.form = { date:f.date, n:rec.n, fr:rec.fr ?? null, fa:rec.fa ?? null, wr:rec.wr ?? null, wa:rec.wa ?? null,
+      fSkip:!!rec.fSkip, wSkip:!!rec.wSkip, note:rec.note || '', editing:true }; view.dirty = false;
+    setTimeout(() => { if (view.v === 'cage') render(true); }, 50); }
+}
+</script>
+
+<script>
+/* ---------- mice (level 3) ---------- */
+function viewMice(app){
+  const cid = view.c, c = S.cages[cid];
+  setBar('称体重 · ' + c.code, (S.groups[c.group]||{}).name, { right:'<button class="iconbtn" id="addm" aria-label="添加老鼠">＋鼠</button>', bind:b => $('#addm',b).onclick = () => openMouseForm(null, cid) });
+  if (!view.date) view.date = todayISO();
+  if (!view.vals) view.vals = {};
+  app.innerHTML = `<section class="card">
+      <label class="f" for="m-date">称重日期<input class="in num" type="date" id="m-date"></label>
+      <div class="list" id="mrows" style="margin-top:6px"></div>
+      <button class="btn" id="msave" style="margin-top:12px">保存体重</button>
+    </section>
+    <div id="mended"></div>`;
+  $('#m-date').value = view.date;
+  $('#m-date').onchange = e => { view.date = e.target.value; view.vals = {}; buildRows(); };
+  $('#msave').onclick = saveWeights;
+  if (!S.canWrite) $('#msave').disabled = true;
+  const buildRows = () => {
+    const ms = activeMice(cid);
+    $('#mrows').innerHTML = ms.length ? ms.map(([mid,m]) => {
+      const cur = (m.w||{})[view.date];
+      const val = view.vals[mid] ?? (cur ?? '');
+      return `<div class="mouse-row"><div><button class="linkbtn num" data-m="${esc(mid)}">${esc(m.code)}</button>
+          <div class="tiny muted">${esc([m.sex, m.geno].filter(Boolean).join(' · '))} <span data-last="${esc(mid)}"></span></div></div>
+        <input class="in num" data-in="${esc(mid)}" inputmode="decimal" placeholder="g" value="${esc(val)}" aria-label="${esc(m.code)} 体重" ${S.canWrite?'':'disabled'}></div>`;
+    }).join('') : '<div class="muted small">这个笼子里没有在实验中的老鼠。点右上角“＋鼠”添加。</div>';
+    $('#mrows').querySelectorAll('[data-in]').forEach(i => i.oninput = () => { view.vals[i.dataset.in] = i.value; lastLines(); });
+    $('#mrows').querySelectorAll('[data-m]').forEach(b => b.onclick = () => go({v:'mouse', m:b.dataset.m}));
+    lastLines();
+  };
+  const lastLines = () => {
+    for (const [mid,m] of activeMice(cid)){
+      const el = $(`[data-last="${CSS.escape(mid)}"]`); if (!el) continue;
+      const prev = Object.keys(m.w||{}).filter(d => d < view.date).sort().pop();
+      const now = toNum(view.vals[mid] ?? (m.w||{})[view.date]);
+      if (!prev){ el.textContent = ''; continue; }
+      const pv = m.w[prev]; const dlt = now != null ? now - pv : null;
+      el.textContent = `· 上次 ${md(prev)} ${fmt(pv)} g` + (dlt != null ? ` (${dlt>=0?'+':''}${fmt(dlt)})` : '');
+    }
+  };
+  const ended = allMice(cid).filter(([,m]) => m.end);
+  $('#mended').innerHTML = ended.length ? `<details><summary>已结束实验的老鼠（${ended.length}）</summary><div class="list" style="margin-top:6px">${ended.map(([mid,m]) =>
+    `<button class="card small" data-m="${esc(mid)}"><b class="num">${esc(m.code)}</b> <span class="muted">结束 ${esc(m.end)}</span></button>`).join('')}</div></details>` : '';
+  $('#mended').querySelectorAll('[data-m]').forEach(b => b.onclick = () => go({v:'mouse', m:b.dataset.m}));
+  view.refresh = lastLines;
+  buildRows();
+  view._built = true;
+}
+async function saveWeights(){
+  const entries = Object.entries(view.vals).map(([mid,v]) => [mid, toNum(v)]).filter(([,v]) => v != null);
+  if (!entries.length){ toast('还没有填体重'); return; }
+  const bad = entries.find(([,v]) => v < 5 || v > 100); if (bad){ toast(`${S.mice[bad[0]].code} 的体重 ${bad[1]} g 看起来不对`); return; }
+  let n = 0;
+  for (const [mid,v] of entries){ const ok = await write(() => S.db.doc('mice/' + mid).update({ w: { [view.date]: v } })); if (ok) n++; else break; }
+  if (n) { toast(`已保存 ${n} 只的体重`); view.vals = {}; render(true); }
+}
+
+/* ---------- single mouse ---------- */
+function viewMouse(app){
+  const mid = view.m, m = S.mice[mid];
+  if (!m){ setBar('老鼠'); app.innerHTML = '<div class="card muted">找不到这只老鼠。</div>'; return; }
+  const c = S.cages[m.cage] || {};
+  setBar(m.code, (c.code || '') + (m.end ? ' · 已结束' : ''), { right:'<button class="iconbtn" id="medit">编辑</button>', bind:b => $('#medit',b).onclick = () => openMouseForm(mid) });
+  const ws = Object.entries(m.w||{}).sort((a,b) => a[0] < b[0] ? -1 : 1);
+  app.innerHTML = `<section class="card"><dl class="kv">
+      <dt>笼号</dt><dd class="num">${esc(c.code||'–')}</dd><dt>性别 / 基因型</dt><dd>${esc(m.sex||'–')} / ${esc(m.geno||'–')}</dd>
+      <dt>出生</dt><dd class="num">${esc(m.birth||'–')}</dd><dt>饮食 / 开始</dt><dd>${esc(m.diet||'–')} / <span class="num">${esc(m.dietStart||'–')}</span></dd>
+      ${m.end ? `<dt>实验结束</dt><dd class="num" style="color:var(--bad)">${esc(m.end)}</dd><dt>处理</dt><dd>${esc(m.endNote||'')}</dd>` : ''}
+    </dl></section>
+    <section class="card">${ws.length > 1 ? spark(ws.map(([d,y]) => ({x:d, y})), 'var(--accent)', '体重 g') : ''}
+      <div class="tblwrap"><table class="t"><thead><tr><th>日期</th><th>周</th><th>体重 g</th><th>变化</th><th></th></tr></thead><tbody>
+      ${ws.slice().reverse().map(([d,y],i,arr) => { const pv = arr[i+1]; const dl = pv ? y - pv[1] : null;
+        const wk = m.dietStart ? Math.floor(diffDays(m.dietStart, d) / 7) + 1 : null;
+        return `<tr><td class="num">${d}</td><td class="num">${wk != null && wk >= 1 ? wk : ''}</td><td class="num">${fmt(y)}</td><td class="num">${dl==null?'':(dl>=0?'+':'')+fmt(dl)}</td><td><button class="linkbtn tiny" data-del="${d}" aria-label="删除 ${d}">删除</button></td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">还没有体重记录</td></tr>'}
+      </tbody></table></div></section>
+    <div class="row" style="gap:8px">
+      ${m.end ? '<button class="btn ghost" id="mrevive">恢复为实验中</button>' : '<button class="btn danger" id="mend">标记实验结束 / 处死</button>'}
+    </div>`;
+  app.querySelectorAll('[data-del]').forEach(b => b.onclick = () => confirmBox(`删除 ${b.dataset.del} 的体重？`, '', async () => {
+    const cur = S.mice[mid]; const w = Object.assign({}, cur.w); delete w[b.dataset.del];
+    await write(() => S.db.doc('mice/' + mid).set(Object.assign({}, cur, {w})), '已删除'); render(true);
+  }));
+  const e = $('#mend'); if (e) e.onclick = () => openEndForm(mid);
+  const r = $('#mrevive'); if (r) r.onclick = () => confirmBox('把这只老鼠恢复为实验中？', '', async () => {
+    const cur = Object.assign({}, S.mice[mid]); delete cur.end; delete cur.endNote;
+    await write(() => S.db.doc('mice/' + mid).set(cur), '已恢复'); render(true);
+  });
+}
+</script>
+
+<script>
+/* ---------- modals & forms ---------- */
+function modal(html, bind){
+  const root = $('#modal-root');
+  root.innerHTML = `<div class="modal-wrap" id="mw"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
+  const close = () => root.innerHTML = '';
+  $('#mw').onclick = e => { if (e.target.id === 'mw') close(); };
+  bind && bind(root, close);
+  const first = root.querySelector('input,select,button'); first && first.focus();
+}
+function confirmBox(title, text, onYes){
+  modal(`<h3>${esc(title)}</h3>${text ? `<div class="muted small">${esc(text)}</div>` : ''}
+    <div class="row" style="gap:8px"><button class="btn ghost" id="cn">取消</button><button class="btn danger" id="cy">确定</button></div>`,
+    (r, close) => { $('#cn',r).onclick = close; $('#cy',r).onclick = async () => { close(); await onYes(); }; });
+}
+function groupOptions(sel){ return Object.entries(S.groups).sort((a,b)=>(a[1].order||9)-(b[1].order||9)).map(([gid,g]) => `<option value="${esc(gid)}" ${gid===sel?'selected':''}>${esc(g.name)}</option>`).join(''); }
+function slug(s){ return s.trim().replace(/[^A-Za-z0-9_\-.~:@+]/g, '_'); }
+
+function openCageForm(cid, gid){
+  const c = cid ? S.cages[cid] : { code:'', group:gid || 'hfd', dietStart:'', archived:false };
+  modal(`<h3>${cid ? '笼子设置' : '添加笼子'}</h3>
+    <label class="f" for="cf-code">笼号<input class="in num" id="cf-code" value="${esc(c.code)}" ${cid?'disabled':''} placeholder="STNM0-00455"></label>
+    <label class="f" for="cf-g">饮食类型<select class="in" id="cf-g">${groupOptions(c.group)}</select></label>
+    <label class="f" for="cf-ds">饮食开始日期（用来算第几周）<input class="in num" type="date" id="cf-ds" value="${esc(c.dietStart||'')}"></label>
+    ${cid ? `<label class="toggle"><input type="checkbox" id="cf-arch" ${c.archived?'checked':''}>此笼实验已结束（归档）</label>` : ''}
+    <div class="row" style="gap:8px"><button class="btn ghost" id="cf-x">取消</button><button class="btn" id="cf-ok">保存</button></div>`,
+  (r, close) => {
+    $('#cf-x',r).onclick = close;
+    $('#cf-ok',r).onclick = async () => {
+      const code = $('#cf-code',r).value.trim(); if (!code){ toast('请填笼号'); return; }
+      const id = cid || 'c-' + slug(code);
+      if (!cid && S.cages[id]){ toast('这个笼号已经存在'); return; }
+      const data = { group: $('#cf-g',r).value, dietStart: $('#cf-ds',r).value || null };
+      if (cid) data.archived = $('#cf-arch',r).checked;
+      const ok = cid ? await write(() => S.db.doc('cages/' + id).update(data), '已保存')
+                     : await write(() => S.db.doc('cages/' + id).set(Object.assign({ code, archived:false, records:{} }, data)), '已添加笼子');
+      if (ok){ close(); render(true); }
+    };
+  });
+}
+function openMouseForm(mid, cageId){
+  const m = mid ? S.mice[mid] : { code:'TNM0-', cage:cageId, sex:'', geno:'', birth:'', diet:'', dietStart:'' };
+  const cageOpts = Object.entries(S.cages).filter(([id,c]) => !c.archived || id === m.cage).sort((a,b)=>a[1].code.localeCompare(b[1].code))
+    .map(([id,c]) => `<option value="${esc(id)}" ${id===m.cage?'selected':''}>${esc(c.code)}</option>`).join('');
+  modal(`<h3>${mid ? '编辑老鼠' : '添加老鼠'}</h3>
+    <label class="f" for="mf-code">编号<input class="in num" id="mf-code" value="${esc(m.code)}" ${mid?'disabled':''}></label>
+    <label class="f" for="mf-cage">所在笼（分笼时在这里改）<select class="in" id="mf-cage">${cageOpts}</select></label>
+    <div class="grid2"><label class="f" for="mf-sex">性别<select class="in" id="mf-sex"><option value=""></option><option ${m.sex==='m'?'selected':''} value="m">m 雄</option><option ${m.sex==='f'?'selected':''} value="f">f 雌</option></select></label>
+      <label class="f" for="mf-geno">基因型<input class="in" id="mf-geno" value="${esc(m.geno)}" placeholder="+/-"></label></div>
+    <div class="grid2"><label class="f" for="mf-birth">出生日期<input class="in num" type="date" id="mf-birth" value="${esc(m.birth||'')}"></label>
+      <label class="f" for="mf-ds">饮食开始<input class="in num" type="date" id="mf-ds" value="${esc(m.dietStart||'')}"></label></div>
+    <div class="row" style="gap:8px"><button class="btn ghost" id="mf-x">取消</button><button class="btn" id="mf-ok">保存</button></div>`,
+  (r, close) => {
+    $('#mf-x',r).onclick = close;
+    $('#mf-ok',r).onclick = async () => {
+      const code = $('#mf-code',r).value.trim(); if (!/\S/.test(code)){ toast('请填编号'); return; }
+      const id = mid || slug(code); if (!mid && S.mice[id]){ toast('这个编号已经存在'); return; }
+      const cg = $('#mf-cage',r).value; const grp = (S.cages[cg]||{}).group;
+      const data = { cage: cg, sex: $('#mf-sex',r).value, geno: $('#mf-geno',r).value.trim(), birth: $('#mf-birth',r).value || null, dietStart: $('#mf-ds',r).value || null, diet: (S.groups[grp]||{}).name || '' };
+      const ok = mid ? await write(() => S.db.doc('mice/' + id).update(data), '已保存')
+                     : await write(() => S.db.doc('mice/' + id).set(Object.assign({ code, w:{} }, data)), '已添加');
+      if (ok){ close(); render(true); }
+    };
+  });
+}
+function openEndForm(mid){
+  const m = S.mice[mid];
+  modal(`<h3>${esc(m.code)} 实验结束</h3>
+    <label class="f" for="ef-d">结束 / 处死日期<input class="in num" type="date" id="ef-d" value="${todayISO()}"></label>
+    <label class="f" for="ef-n">处理方式 / 原因<input class="in" id="ef-n" placeholder="例如：perfuse heart, collect liver"></label>
+    <div class="row" style="gap:8px"><button class="btn ghost" id="ef-x">取消</button><button class="btn danger" id="ef-ok">确定结束</button></div>`,
+  (r, close) => {
+    $('#ef-x',r).onclick = close;
+    $('#ef-ok',r).onclick = async () => {
+      const ok = await write(() => S.db.doc('mice/' + mid).update({ end: $('#ef-d',r).value || todayISO(), endNote: $('#ef-n',r).value.trim() }), '已标记结束');
+      if (!ok) return; close();
+      const cid = m.cage, c = S.cages[cid];
+      if (c && !c.archived && activeMice(cid).filter(([id]) => id !== mid).length === 0)
+        confirmBox(`${c.code} 已经没有在实验中的老鼠`, '要把这个笼子归档到“已结束”吗？', async () => { await write(() => S.db.doc('cages/' + cid).update({archived:true}), '已归档'); render(true); });
+      else render(true);
+    };
+  });
+}
+
+/* ---------- manage ---------- */
+function viewManage(app){
+  setBar('管理', S.me);
+  const gs = Object.entries(S.groups).sort((a,b)=>(a[1].order||9)-(b[1].order||9));
+  app.innerHTML = `<section class="card"><h3>饮食类型</h3><div class="list" style="margin-top:8px">
+      ${gs.map(([gid,g]) => `<button class="card small" data-eg="${esc(gid)}"><b>${esc(g.name)}</b> <span class="muted">${esc(g.desc||'')} · 实验 ${g.weeks||22} 周</span></button>`).join('')}
+    </div><button class="btn ghost" id="addg" style="margin-top:10px">＋ 新的饮食类型</button></section>
+    <section class="card"><h3>笼子与老鼠</h3><div class="small muted" style="margin:6px 0 10px">在饮食类型页右上角“＋笼”添加笼子；在笼子的“称体重”页右上角“＋鼠”添加老鼠。分笼时，打开老鼠页面点“编辑”改笼号。</div>
+      <button class="btn ghost" id="addc2">＋ 添加笼子</button></section>
+    ${S.isAdmin ? `<section class="card"><h3>实验室成员（管理员）</h3>
+      <div class="small muted" style="margin:6px 0 10px">加入名单的邮箱注册并验证后，就能查看和填写。</div>
+      <div class="list" id="memlist"><div class="small muted">正在读取…</div></div>
+      <div class="row" style="gap:8px;margin-top:10px"><input class="in" id="memnew" type="email" placeholder="同事的邮箱" aria-label="新成员邮箱"><button class="btn" id="memadd" style="width:auto">加入</button></div>
+    </section>
+    <section class="card"><h3>导入数据（管理员）</h3>
+      <div class="small muted" style="margin:6px 0 10px">选择迁移数据文件或备份文件（.json）。已有的同名笼子/老鼠会被文件里的内容覆盖。</div>
+      <input type="file" id="impfile" accept=".json,application/json" class="small" aria-label="选择数据文件">
+      <div id="impmsg" class="small muted" style="margin-top:8px"></div></section>` : ''}
+    <section class="card"><h3>数据备份</h3><div class="small muted" style="margin:6px 0 10px">下载全部数据（.json），以后可以用“导入数据”恢复。建议每月存一份。</div>
+      <button class="btn ghost" id="bk">下载备份</button></section>
+    <section class="card small muted">计算规则：本期消耗 = 上次加后总重 − 本次剩余；每只日均 = 消耗 ÷ 只数 ÷ 间隔天数；周预估 = 日均 × 7。
+      饲料参考值 = 每只周预估 × 现有只数 + 30 g（比上期多则 +40 g）。剩余水 &lt; 70 g × 只数时提示换水。旧表导入的记录沿用原表里的消耗量。</section>
+    <button class="btn ghost" id="signout">退出登录（${esc(S.me)}）</button>`;
+  app.querySelectorAll('[data-eg]').forEach(b => b.onclick = () => openGroupForm(b.dataset.eg));
+  $('#addg').onclick = () => openGroupForm(null);
+  $('#addc2').onclick = () => openCageForm(null);
+  $('#bk').onclick = () => saveBlob(new Blob([JSON.stringify(backupData(), null, 0)], {type:'application/json'}), `鼠笼记录备份_${todayISO()}.json`);
+  $('#signout').onclick = () => confirmBox('退出登录？', '退出后，这台手机上没同步的数据会在下次登录时继续同步。', () => F.auth.signOut(S.auth));
+  if (S.isAdmin){
+    loadMembers();
+    $('#memadd').onclick = async () => {
+      const em = $('#memnew').value.trim().toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(em)){ toast('邮箱格式不对'); return; }
+      if (await write(() => S.db.doc('members/' + em).set({ addedBy: S.me, at: new Date().toISOString() }), '已加入')){ $('#memnew').value = ''; loadMembers(); }
+    };
+    $('#impfile').onchange = e => importFile(e.target.files[0]);
+  }
+}
+async function loadMembers(){
+  const el = $('#memlist'); if (!el) return;
+  try {
+    const snap = await F.fs.getDocs(F.fs.collection(F.fs.getFirestore(), 'members'));
+    const ems = snap.docs.map(d => d.id).sort();
+    el.innerHTML = ems.length ? ems.map(em => `<div class="row between small"><span class="num">${esc(em)}</span><button class="linkbtn tiny" data-rm="${esc(em)}">移除</button></div>`).join('')
+      : '<div class="small muted">还没有成员。管理员自己不需要加入。</div>';
+    el.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => confirmBox(`移除 ${b.dataset.rm}？`, '移除后他就看不到数据了。', async () => {
+      await write(() => F.fs.deleteDoc(F.fs.doc(F.fs.getFirestore(), 'members', b.dataset.rm)), '已移除'); loadMembers(); }));
+  } catch(e){ el.innerHTML = `<div class="small muted">读取失败：${esc((e && e.code) || e)}</div>`; }
+}
+function backupData(){
+  const docs = [];
+  for (const col of ['groups','cages','mice']) for (const [id,d] of Object.entries(S[col])) docs.push({ path: col + '/' + id, data: d });
+  return { app:'mouse-diet', version:1, exportedAt:new Date().toISOString(), docs };
+}
+async function importFile(file){
+  const msg = $('#impmsg'); if (!file) return;
+  let list;
+  try { const j = JSON.parse(await file.text()); list = Array.isArray(j) ? j : j.docs; } catch(e){ msg.textContent = '文件读不出来：不是有效的 JSON。'; return; }
+  list = (list || []).filter(x => x && typeof x.path === 'string' && /^(groups|cages|mice)\/[^/]+$/.test(x.path) && x.data && typeof x.data === 'object');
+  if (!list.length){ msg.textContent = '文件里没有可导入的数据。'; return; }
+  confirmBox(`导入 ${list.length} 条数据？`, '同名的饮食类型、笼子和老鼠会被覆盖。', async () => {
+    const fsdb = F.fs.getFirestore();
+    try {
+      for (let i = 0; i < list.length; i += 400){
+        const batch = F.fs.writeBatch(fsdb);
+        list.slice(i, i+400).forEach(x => batch.set(F.fs.doc(fsdb, ...x.path.split('/')), x.data));
+        msg.textContent = `正在导入 ${Math.min(i+400, list.length)}/${list.length}…`;
+        await batch.commit();
+      }
+      msg.textContent = `已导入 ${list.length} 条数据。`; toast('导入完成');
+    } catch(e){ msg.textContent = '导入失败：' + ((e && e.code) || e); }
+  });
+}
+function openGroupForm(gid){
+  const g = gid ? S.groups[gid] : { name:'', desc:'', weeks:22, order:Object.keys(S.groups).length+1 };
+  modal(`<h3>${gid ? '编辑饮食类型' : '新的饮食类型'}</h3>
+    <label class="f" for="gf-n">名称（饲料 + 饮水）<input class="in" id="gf-n" value="${esc(g.name)}" placeholder="例如 HFD + L-NAME"></label>
+    <label class="f" for="gf-d">说明<input class="in" id="gf-d" value="${esc(g.desc||'')}"></label>
+    <label class="f" for="gf-w">计划实验周数<input class="in num" id="gf-w" inputmode="numeric" value="${esc(g.weeks||22)}"></label>
+    <div class="row" style="gap:8px"><button class="btn ghost" id="gf-x">取消</button><button class="btn" id="gf-ok">保存</button></div>`,
+  (r, close) => {
+    $('#gf-x',r).onclick = close;
+    $('#gf-ok',r).onclick = async () => {
+      const name = $('#gf-n',r).value.trim(); if (!name){ toast('请填名称'); return; }
+      const data = { name, desc: $('#gf-d',r).value.trim(), weeks: toNum($('#gf-w',r).value) || 22 };
+      const id = gid || ('g-' + Date.now().toString(36));
+      const ok = gid ? await write(() => S.db.doc('groups/' + id).update(data), '已保存') : await write(() => S.db.doc('groups/' + id).set(Object.assign({ order: g.order }, data)), '已添加');
+      if (ok){ close(); render(true); }
+    };
+  });
+}
+</script>
+
+<script>
+/* ---------- Excel export ---------- */
+function openExport(){
+  if (typeof XLSX === 'undefined'){ toast('Excel 组件没有加载，请刷新页面'); return; }
+  modal(`<h3>导出 Excel</h3>
+    <label class="toggle"><input type="radio" name="ex" value="active" checked> 只导出进行中的笼子</label>
+    <label class="toggle"><input type="radio" name="ex" value="all"> 导出全部（含已结束）</label>
+    <div class="small muted">每种饮食一张表（饮食饮水），另有“体重”和“老鼠信息”两张表。</div>
+    <div class="row" style="gap:8px"><button class="btn ghost" id="ex-x">取消</button><button class="btn" id="ex-ok">导出</button></div>`,
+  (r, close) => {
+    $('#ex-x',r).onclick = close;
+    $('#ex-ok',r).onclick = async () => { const all = r.querySelector('input[name=ex]:checked').value === 'all'; close(); await doExport(all); };
+  });
+}
+function buildWorkbook(all){
+  const wb = XLSX.utils.book_new();
+  const gs = Object.entries(S.groups).sort((a,b)=>(a[1].order||9)-(b[1].order||9));
+  const used = new Set();
+  const sheetName = s => { let n = s.replace(/[\\\/\?\*\[\]:]/g,' ').slice(0,28) || 'Sheet'; let k = n, i = 2; while (used.has(k)) k = n + ' ' + i++; used.add(k); return k; };
+  const head = ['笼号','换粮日期','间隔天数','只数','饲料剩余 g','饲料加后 g','饲料是否添加','饲料消耗 g/笼','每只 g','每只日均 g/天','每只周预估 g','饲料参考值 g',
+    '水剩余 g','水加后 g','是否换水','水消耗 g/笼','每只 g','每只日均 g/天','每只周预估 g','备注','来源'];
+  for (const [gid,g] of gs){
+    const cs = Object.entries(S.cages).filter(([,c]) => (c.group||'other') === gid && (all || !c.archived)).sort((a,b)=>a[1].code.localeCompare(b[1].code));
+    if (!cs.length) continue;
+    const rows = [head];
+    for (const [cid,c] of cs){
+      for (const d of Object.keys(c.records||{}).sort()){
+        const r = c.records[d], p = calcPeriod(c.records, d);
+        const ref = p.prevDate ? foodReference(c.records, d, r, r.n) : null;
+        const fAdd = !(r.fSkip || (r.fa != null && r.fa === r.fr)), wAdd = !(r.wSkip || (r.wa != null && r.wa === r.wr));
+        rows.push([c.code, d, p.days, r.n, r.fr, r.fa, r.fa == null ? '' : (fAdd ? '是' : '未加'), r2(p.food.cage), r2(p.food.perMouse), r2(p.food.perDay), r2(p.food.week), ref ? r1(ref.target) : null,
+          r.wr, r.wa, r.wa == null ? '' : (wAdd ? '是' : '未换'), r2(p.water.cage), r2(p.water.perMouse), r2(p.water.perDay), r2(p.water.week), r.note || '', r.src === 'import' ? '旧表' : 'App']);
+      }
+    }
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = head.map((h,i) => ({ wch: i===0 ? 14 : i===19 ? 40 : 11 }));
+    ws['!freeze'] = { xSplit:2, ySplit:1 };
+    XLSX.utils.book_append_sheet(wb, ws, sheetName(g.name));
+  }
+  // weights
+  const mice = Object.entries(S.mice).filter(([,m]) => { const c = S.cages[m.cage]; return all || (c && !c.archived && !m.end); })
+    .sort((a,b) => ((S.cages[a[1].cage]||{}).code||'').localeCompare((S.cages[b[1].cage]||{}).code||'') || a[1].code.localeCompare(b[1].code));
+  const dates = [...new Set(mice.flatMap(([,m]) => Object.keys(m.w||{})))].sort();
+  const wrows = [['饮食类型','笼号','老鼠编号','性别','基因型','状态', ...dates]];
+  for (const [,m] of mice){ const c = S.cages[m.cage] || {};
+    wrows.push([(S.groups[c.group]||{}).name || '', c.code || '', m.code, m.sex, m.geno, m.end ? '结束 ' + m.end : '实验中', ...dates.map(d => (m.w||{})[d] ?? null)]); }
+  const wsw = XLSX.utils.aoa_to_sheet(wrows); wsw['!cols'] = [{wch:14},{wch:14},{wch:13},{wch:5},{wch:7},{wch:14}, ...dates.map(()=>({wch:10}))];
+  XLSX.utils.book_append_sheet(wb, wsw, sheetName('体重'));
+  // weights by diet week (week 1 = diet start), so cohorts line up
+  const wkOf = (m, d) => m.dietStart ? Math.floor(diffDays(m.dietStart, d) / 7) + 1 : null;
+  const maxWk = Math.max(0, ...mice.flatMap(([,m]) => Object.keys(m.w||{}).map(d => wkOf(m, d) || 0)));
+  const krows = [['饮食类型','笼号','老鼠编号','性别','基因型','饮食开始','状态', ...Array.from({length:maxWk}, (_,i) => '第' + (i+1) + '周')]];
+  for (const [,m] of mice){ if (!m.dietStart) continue; const c = S.cages[m.cage] || {}; const byWk = {};
+    for (const [d,v] of Object.entries(m.w||{})){ const k = wkOf(m, d); if (k >= 1) byWk[k] = v; }
+    krows.push([(S.groups[c.group]||{}).name || '', c.code || '', m.code, m.sex, m.geno, m.dietStart, m.end ? '结束 ' + m.end : '实验中', ...Array.from({length:maxWk}, (_,i) => byWk[i+1] ?? null)]); }
+  if (krows.length > 1){ const wsk = XLSX.utils.aoa_to_sheet(krows); wsk['!cols'] = [{wch:14},{wch:14},{wch:13},{wch:5},{wch:7},{wch:11},{wch:14}, ...Array.from({length:maxWk}, () => ({wch:7}))];
+    XLSX.utils.book_append_sheet(wb, wsk, sheetName('体重(按饮食周数)')); }
+  const irows = [['老鼠编号','笼号','饮食类型','性别','基因型','出生日期','饮食开始','实验结束日期','处理']];
+  for (const [,m] of mice){ const c = S.cages[m.cage] || {}; irows.push([m.code, c.code||'', (S.groups[c.group]||{}).name||'', m.sex, m.geno, m.birth||'', m.dietStart||'', m.end||'', m.endNote||'']); }
+  const wsi = XLSX.utils.aoa_to_sheet(irows); wsi['!cols'] = [{wch:13},{wch:14},{wch:16},{wch:5},{wch:7},{wch:11},{wch:11},{wch:12},{wch:40}];
+  XLSX.utils.book_append_sheet(wb, wsi, sheetName('老鼠信息'));
+  return wb;
+}
+function saveBlob(blob, name){
+  const url = URL.createObjectURL(blob); const a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000); toast('已下载：' + name);
+}
+async function doExport(all){
+  try {
+    const wb = buildWorkbook(all);
+    const buf = XLSX.write(wb, { bookType:'xlsx', type:'array' });
+    const name = `鼠饮食饮水体重_${all ? '全部' : '进行中'}_${todayISO()}.xlsx`;
+    saveBlob(new Blob([buf], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name);
+  } catch(e){
+    const code = e && e.code;
+    if (code === 'declined') return;
+    toast(code === 'rate_limited' ? '请稍等再试' : '导出失败：' + (code || e.message || e));
+  }
+}
+
+init();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>

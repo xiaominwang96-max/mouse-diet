@@ -1,0 +1,28 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 把下面的邮箱换成管理员邮箱（全部小写），和 firebase-config.js 里的 ADMIN_EMAILS 一致
+    function admins() { return ['your.name@example.com']; }
+
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function myEmail()  { return request.auth.token.email.lower(); }
+    function isAdmin()  { return signedIn() && myEmail() in admins(); }
+    function isMember() {
+      return isAdmin() || (signedIn() && exists(/databases/$(database)/documents/members/$(myEmail())));
+    }
+
+    // 成员名单：成员可以看，只有管理员能改
+    match /members/{email} {
+      allow read: if isMember();
+      allow write: if isAdmin();
+    }
+
+    // 实验数据：只有成员能读写
+    match /groups/{id} { allow read, write: if isMember(); }
+    match /cages/{id}  { allow read, write: if isMember(); }
+    match /mice/{id}   { allow read, write: if isMember(); }
+
+    // 其他一律拒绝
+  }
+}
