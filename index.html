@@ -112,7 +112,7 @@ textarea.in{font-size:15px;min-height:60px}
 .cal button.done::after{content:"";position:absolute;left:50%;bottom:3px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--accent)}
 .cal button.due{background:var(--food-soft);color:var(--food);font-weight:600}
 .cal button.sel{background:var(--accent);color:#fff}
-.mouse-row{display:grid;grid-template-columns:1fr 110px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.mouse-row{display:grid;grid-template-columns:1fr 130px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .mouse-row:last-child{border-bottom:0}
 .linkbtn{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font-weight:600;text-align:left;font-size:16px}
 .banner{border-radius:12px;padding:10px 12px;font-size:14px;background:var(--food-soft);color:var(--food)}
@@ -211,8 +211,8 @@ let unsubs = [];
 const $ = (sel, el=document) => el.querySelector(sel);
 function toast(msg){ const t=document.createElement('div'); t.className='toast'; t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(), 2800); }
 
-function go(v){ stack.push(view); view = v; render(true); window.scrollTo(0,0); }
-function back(){ view = stack.pop() || {v:'home'}; render(true); window.scrollTo(0,0); }
+function go(v){ view.flush && view.flush(); stack.push(view); view = v; render(true); window.scrollTo(0,0); }
+function back(){ view.flush && view.flush(); view = stack.pop() || {v:'home'}; render(true); window.scrollTo(0,0); }
 
 function activeMice(cid){ return Object.entries(S.mice).filter(([,m]) => m.cage === cid && !m.end).sort((a,b)=>a[1].code.localeCompare(b[1].code)); }
 function allMice(cid){ return Object.entries(S.mice).filter(([,m]) => m.cage === cid).sort((a,b)=>a[1].code.localeCompare(b[1].code)); }
@@ -238,12 +238,14 @@ function expWeek(c){
 
 /* Small wrapper so the rest of the app keeps one simple API:
    doc(path).set(data) replaces the document; doc(path).update(data) merges nested objects field by field. */
+const DEL = { __del: true };   // value meaning "remove this field"
 function makeDb(fs){
-  const { doc, setDoc, updateDoc, getDoc, collection, onSnapshot, FieldPath } = F.fs;
+  const { doc, setDoc, updateDoc, getDoc, deleteDoc, collection, onSnapshot, FieldPath, deleteField } = F.fs;
   const ref = p => doc(fs, ...p.split('/'));
   const flatten = (obj, pre=[], out=[]) => {
     for (const [k,v] of Object.entries(obj)){
-      if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) flatten(v, pre.concat(k), out);
+      if (v === DEL) out.push(new FieldPath(...pre, k), deleteField());
+      else if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) flatten(v, pre.concat(k), out);
       else out.push(new FieldPath(...pre, k), v);
     }
     return out;
@@ -253,6 +255,7 @@ function makeDb(fs){
       set: d => setDoc(ref(p), d),
       update: d => { const a = flatten(d); return updateDoc(ref(p), a[0], a[1], ...a.slice(2)); },
       get: async () => { const s = await getDoc(ref(p)); return { exists: s.exists(), data: () => s.data() }; },
+      del: () => deleteDoc(ref(p)),
     }),
     collection: name => ({ onSnapshot: (cb, err) => onSnapshot(collection(fs, name), { includeMetadataChanges: true }, snap => cb({
       docs: snap.docs.map(d => ({ id: d.id, data: () => d.data() })),
@@ -320,6 +323,23 @@ async function write(fn, okMsg){
   else if (code === 'not-found') toast('这条数据已被删除，请返回刷新');
   else toast('保存失败：' + (code || (r && r.message) || r));
   return false;
+}
+
+/* Autosave writer: never toasts on success, reports state through onState('saving'|'saved'|'queued'|'error'). */
+async function writeQuiet(fn, onState){
+  onState && onState('saving');
+  const p = Promise.resolve().then(fn);
+  const r = await Promise.race([p.then(() => 'ok', e => e), new Promise(res => setTimeout(() => res('queued'), 2500))]);
+  if (r === 'ok'){ onState && onState('saved'); return true; }
+  if (r === 'queued'){ onState && onState('queued'); p.then(() => onState && onState('saved'), e => { onState && onState('error'); toast('同步失败：' + ((e && e.code) || e)); }); return true; }
+  onState && onState('error');
+  const code = r && r.code;
+  toast(code === 'permission-denied' ? '没有权限：请让管理员把你的邮箱加入成员名单' : '保存失败：' + (code || (r && r.message) || r));
+  return false;
+}
+const hhmm = () => new Date().toTimeString().slice(0,5);
+function saveStateText(st){
+  return st === 'saving' ? '正在保存…' : st === 'saved' ? `✓ 已自动保存 ${hhmm()}` : st === 'queued' ? '✓ 已存到本机，联网后自动同步' : st === 'error' ? '⚠ 没保存成功，请再改一次' : '';
 }
 
 /* ---------- auth screens ---------- */
@@ -513,7 +533,7 @@ function viewArchive(app){
 function viewCage(app){
   const cid = view.c; const c = S.cages[cid];
   if (!c){ setBar('笼子'); app.innerHTML = '<div class="card muted">找不到这个笼子。</div>'; return; }
-  const g = S.groups[c.group] || {};
+  const g = S.groups[c.group] || {}; const noWater = !!g.noWater;
   setBar(c.code, g.name, { right:'<button class="iconbtn" id="cset" aria-label="笼子设置">设置</button>', bind:b => $('#cset',b).onclick = () => openCageForm(cid) });
   // form state
   if (!view.form) view.form = newForm(cid, todayISO());
@@ -527,7 +547,8 @@ function viewCage(app){
       ${ew ? `<div class="small muted" style="margin-top:6px">饮食开始 ${esc(c.dietStart)} · 第 ${ew.wk}/${ew.total} 周 · 预计结束 ${esc(ew.end)}</div>` : ''}
     </section>
     <section class="card" id="formcard">
-      <div class="row between"><h3 id="formtitle"></h3><button class="linkbtn small" id="newbtn" hidden>改为新记录</button></div>
+      <div class="row between"><h3 id="formtitle"></h3><button class="linkbtn small" id="newbtn" hidden>回到今天</button></div>
+      <div class="tiny muted" style="margin-top:2px">先选好日期再填数字；每填完一个数字就会自动保存。</div>
       <div class="grid2" style="margin-top:10px">
         <label class="f" for="f-date">换粮日期<input class="in num" type="date" id="f-date"></label>
         <label class="f" for="f-n">笼内只数<input class="in num" id="f-n" inputmode="numeric"></label>
@@ -541,7 +562,7 @@ function viewCage(app){
         </div>
         <div id="foodres"></div>
       </div>
-      <div class="sec water" style="margin-top:10px">
+      <div class="sec water" style="margin-top:10px" ${noWater ? 'hidden' : ''}>
         <h4>饮水 <label class="toggle"><input type="checkbox" id="f-wskip">本周不换</label></h4>
         <div class="grid2">
           <label class="f" for="f-wr">剩余 (g)<input class="in num" id="f-wr" inputmode="decimal" autocomplete="off"></label>
@@ -550,9 +571,9 @@ function viewCage(app){
         <div id="waterres"></div>
       </div>
       <label class="f" for="f-note" style="margin-top:10px">备注<textarea class="in" id="f-note" rows="2"></textarea></label>
-      <div class="row" style="margin-top:12px;gap:8px">
-        <button class="btn" id="save">保存</button>
-        <button class="btn danger" id="del" style="width:auto" hidden>删除</button>
+      <div class="row between" style="margin-top:12px;gap:8px">
+        <div class="small" id="savestate" style="color:var(--accent)" aria-live="polite"></div>
+        <button class="btn danger" id="del" style="width:auto;padding:8px 14px" hidden>删除这天的记录</button>
       </div>
     </section>
     <section class="card" id="trendcard"></section>
@@ -566,10 +587,10 @@ function viewCage(app){
     F('wr').value = f.wr ?? ''; F('wa').value = f.wa ?? ''; F('note').value = f.note ?? '';
     F('fskip').checked = !!f.fSkip; F('wskip').checked = !!f.wSkip;
     F('fa').disabled = !!f.fSkip; F('wa').disabled = !!f.wSkip;
-    $('#formtitle').textContent = f.editing ? `修改 ${f.date} 的记录` : '本次记录';
-    $('#del').hidden = !f.editing; $('#newbtn').hidden = !f.editing;
-    $('#save').textContent = f.editing ? '保存修改' : '保存';
-    if (!S.canWrite) app.querySelectorAll('#formcard input,#formcard textarea,#save').forEach(x => x.disabled = true);
+    $('#formtitle').textContent = f.date === todayISO() ? '今天的记录' : `${f.date} 的记录`;
+    $('#del').hidden = !((S.cages[cid].records||{})[f.date]); $('#newbtn').hidden = f.date === todayISO();
+    $('#savestate').textContent = '';
+    if (!S.canWrite) app.querySelectorAll('#formcard input,#formcard textarea').forEach(x => x.disabled = true);
   };
   const readForm = () => {
     const f = view.form;
@@ -580,25 +601,31 @@ function viewCage(app){
     F('fa').disabled = f.fSkip; F('wa').disabled = f.wSkip;
     f.note = F('note').value;
   };
-  ['n','fr','fa','wr','wa','note','fskip','wskip'].forEach(id => F(id).addEventListener('input', () => { readForm(); view.dirty = true; refreshPreview(); }));
-  ['fskip','wskip'].forEach(id => F(id).addEventListener('change', () => { readForm(); refreshPreview(); }));
+  // autosave: remember which fields changed, write them ~1 s after typing stops or when the field is left
+  const KEY = { n:'n', fr:'fr', fa:'fa', wr:'wr', wa:'wa', note:'note', fskip:'fSkip', wskip:'wSkip' };
+  view.pendingKeys = new Set(); let timer = null;
+  const schedule = (now) => { clearTimeout(timer); if (now) view.flush(); else timer = setTimeout(() => view.flush(), 1000); };
+  view.flush = () => { clearTimeout(timer); flushRecord(cid); };
+  Object.keys(KEY).forEach(id => {
+    F(id).addEventListener('input', () => { readForm(); view.pendingKeys.add(KEY[id]); refreshPreview(); if (id !== 'fskip' && id !== 'wskip') schedule(false); });
+    F(id).addEventListener('change', () => { readForm(); view.pendingKeys.add(KEY[id]); refreshPreview(); schedule(true); });
+  });
   F('date').addEventListener('change', () => {
     const d = F('date').value; if (!d) return;
-    view.form = (S.cages[cid].records||{})[d] ? loadForm(cid, d) : Object.assign(newForm(cid, d), keepTyped(view.form));
+    view.flush();
+    view.form = loadForm(cid, d);
     fill(); refreshPreview();
   });
-  $('#newbtn').onclick = () => { view.form = newForm(cid, todayISO()); if ((S.cages[cid].records||{})[view.form.date]) view.form = loadForm(cid, view.form.date); fill(); refreshPreview(); };
-  $('#save').onclick = () => saveRecord(cid);
+  $('#newbtn').onclick = () => { view.flush(); view.form = loadForm(cid, todayISO()); fill(); refreshPreview(); };
   $('#del').onclick = () => confirmBox(`删除 ${view.form.date} 的记录？`, '删除后，下一条记录的消耗量也会重新计算。', async () => {
-    const cur = S.cages[cid]; const recs = Object.assign({}, cur.records); delete recs[view.form.date];
-    const ok = await write(() => S.db.doc('cages/' + cid).set(Object.assign({}, cur, {records: recs})), '已删除');
-    if (ok){ view.form = newForm(cid, todayISO()); fill(); refreshPreview(); }
+    const d = view.form.date;
+    const ok = await write(() => S.db.doc('cages/' + cid).update({ records: { [d]: DEL } }), '已删除');
+    if (ok){ view.form = newForm(cid, d); delete (S.cages[cid].records||{})[d]; fill(); refreshPreview(); }
   });
   view.refresh = () => { refreshPreview(); };
   fill(); refreshPreview();
   view._built = true;
 }
-function keepTyped(f){ const o={}; ['fr','fa','wr','wa','fSkip','wSkip','note'].forEach(k => { if (f[k] != null && f[k] !== '') o[k]=f[k]; }); return o; }
 function newForm(cid, date){
   const recs = (S.cages[cid]||{}).records || {};
   if (recs[date]) return loadForm(cid, date);
@@ -625,7 +652,7 @@ function refreshPreview(){
   const p = calcPeriod(recs, f.date, rec);
   const prevRec = p.prevDate ? recs[p.prevDate] : null;
   $('#prevline').innerHTML = p.prevDate
-    ? `上次换粮 <b class="num">${esc(p.prevDate)}</b> → 间隔 <b class="num">${p.days}</b> 天 · 上次加后：饲料 <span class="num">${fmt(prevRec.fa,2)}</span> g，水 <span class="num">${fmt(prevRec.wa,1)}</span> g`
+    ? `上次换粮 <b class="num">${esc(p.prevDate)}</b> → 间隔 <b class="num">${p.days}</b> 天 · 上次加后：饲料 <span class="num">${fmt(prevRec.fa,2)}</span> g` + ((S.groups[c.group]||{}).noWater ? '' : `，水 <span class="num">${fmt(prevRec.wa,1)}</span> g`)
     : '这是此笼的第一条记录：本次只记加后重量，下次才能算消耗。';
   // food
   let fh = '';
@@ -648,7 +675,7 @@ function refreshPreview(){
   let wh = '';
   if (p.water.cage != null){ wh += resultGrid(p.water); if (p.water.cage < 0) wh += '<div class="hint alert">消耗为负数：请检查数字。</div>'; }
   const nn = f.n || n;
-  if (f.wr != null && nn){
+  if (f.wr != null && nn && !(S.groups[c.group]||{}).noWater){
     const lim = WATER_PER_MOUSE * nn;
     wh += f.wr < lim ? `<div class="hint alert">剩余水 ${fmt(f.wr)} g ＜ ${WATER_PER_MOUSE} g × ${nn} 只 = ${lim} g，请换水。</div>`
                      : `<div class="hint good">剩余水 ${fmt(f.wr)} g ≥ ${lim} g，本周无需换水。</div>`;
@@ -670,7 +697,7 @@ function renderTrend(cid){
   const el = $('#trendcard'); if (!el) return;
   if (pts.length < 2){ el.hidden = true; return; } el.hidden = false;
   el.innerHTML = `<div class="row between"><h3 style="font-size:15px">每只周预估（g/只/周）</h3><span class="tiny muted">${md(pts[0].d)} – ${md(pts[pts.length-1].d)}</span></div>
-    ${spark(pts.map(p=>({x:p.d,y:p.f})), 'var(--food)', '饲料')}${spark(pts.map(p=>({x:p.d,y:p.w})), 'var(--water)', '饮水')}`;
+    ${spark(pts.map(p=>({x:p.d,y:p.f})), 'var(--food)', '饲料')}${(S.groups[c.group]||{}).noWater ? '' : spark(pts.map(p=>({x:p.d,y:p.w})), 'var(--water)', '饮水')}`;
 }
 function spark(pts, color, label){
   const v = pts.filter(p => p.y != null && p.y >= 0); if (v.length < 2) return '';
@@ -694,6 +721,7 @@ function renderHistory(cid){
   const c = S.cages[cid]; const el = $('#history'); if (!el) return;
   const ds = Object.keys(c.records||{}).sort().reverse();
   if (!ds.length){ el.innerHTML = '<div class="card muted small">还没有记录。</div>'; return; }
+  const noWater = !!(S.groups[c.group]||{}).noWater;
   el.innerHTML = ds.map(d => {
     const r = c.records[d]; const p = calcPeriod(c.records, d);
     const fSkip = r.fSkip || (r.fa != null && r.fa === r.fr), wSkip = r.wSkip || (r.wa != null && r.wa === r.wr);
@@ -701,7 +729,7 @@ function renderHistory(cid){
       <div class="r"><b class="num">${d}</b><span class="muted small">${p.days != null ? p.days + ' 天' : '首条'} · ${r.n ?? '?'} 只 ${r.src==='import'?'<span class="tag">旧表导入</span>':''}</span></div>
       <div class="r" style="color:var(--food)"><span>饲料 <span class="num">${fmt(r.fr,2)} → ${fmt(r.fa,2)}</span>${fSkip?' <span class="tag">未加</span>':''}</span>
         <span class="num">${p.food.cage != null ? fmt(p.food.perDay,2) + ' g/只/天' : ''}</span></div>
-      <div class="r" style="color:var(--water)"><span>饮水 <span class="num">${fmt(r.wr)} → ${fmt(r.wa)}</span>${wSkip?' <span class="tag">未换</span>':''}</span>
+      <div class="r" style="color:var(--water)" ${noWater && r.wr == null && r.wa == null ? 'hidden' : ''}><span>饮水 <span class="num">${fmt(r.wr)} → ${fmt(r.wa)}</span>${wSkip?' <span class="tag">未换</span>':''}</span>
         <span class="num">${p.water.cage != null ? fmt(p.water.perDay,2) + ' g/只/天' : ''}</span></div>
       ${r.note ? `<div class="small muted" style="margin-top:4px">${esc(r.note)}</div>` : ''}
       ${r.by ? `<div class="tiny muted" data-uid="${esc(r.by)}"></div>` : ''}
@@ -711,26 +739,28 @@ function renderHistory(cid){
 
 }
 
-async function saveRecord(cid){
-  const f = view.form; const c = S.cages[cid];
-  if (!f.date){ toast('请选日期'); return; }
-  if (!f.n){ toast('请填写笼内只数'); return; }
-  if ([f.fr,f.fa,f.wr,f.wa].every(x => x == null)){ toast('至少填一个重量'); return; }
-  if (f.fa != null && f.fr != null && f.fa < f.fr && !f.fSkip){ toast('加料后总重不能小于剩余'); return; }
-  if (f.wa != null && f.wr != null && f.wa < f.wr && !f.wSkip){ toast('加水后总重不能小于剩余'); return; }
-  const rec = { n:f.n };
-  ['fr','fa','wr','wa'].forEach(k => { if (f[k] != null) rec[k] = f[k]; });
-  if (f.fSkip) rec.fSkip = true; if (f.wSkip) rec.wSkip = true;
-  if (f.note && f.note.trim()) rec.note = f.note.trim();
-  const orig = (c.records||{})[f.date];
-  if (orig && orig.src === 'import'){ rec.src = 'import'; if (orig.fi != null && orig.fr === rec.fr) rec.fi = orig.fi; if (orig.wi != null && orig.wr === rec.wr) rec.wi = orig.wi; }
-  if (S.me) rec.by = S.me; rec.at = new Date().toISOString();
-  let ok;
-  if (orig){ const recs = Object.assign({}, c.records, {[f.date]: rec}); ok = await write(() => S.db.doc('cages/' + cid).set(Object.assign({}, c, {records: recs})), '已保存修改'); }
-  else ok = await write(() => S.db.doc('cages/' + cid).update({ records: { [f.date]: rec } }), '已保存');
-  if (ok){ view.form = { date:f.date, n:rec.n, fr:rec.fr ?? null, fa:rec.fa ?? null, wr:rec.wr ?? null, wa:rec.wa ?? null,
-      fSkip:!!rec.fSkip, wSkip:!!rec.wSkip, note:rec.note || '', editing:true }; view.dirty = false;
-    setTimeout(() => { if (view.v === 'cage') render(true); }, 50); }
+function flushRecord(cid){
+  const keys = view.pendingKeys ? [...view.pendingKeys] : []; if (view.pendingKeys) view.pendingKeys.clear();
+  const f = view.form, c = S.cages[cid];
+  if (!keys.length || !f || !f.date || !c || !S.canWrite) return;
+  const orig = (c.records || {})[f.date];
+  const vals = { n:f.n, fr:f.fr, fa:f.fa, wr:f.wr, wa:f.wa, note:(f.note || '').trim() || null, fSkip:f.fSkip || null, wSkip:f.wSkip || null };
+  if (!orig && ['fr','fa','wr','wa'].every(k => vals[k] == null) && !vals.note) return;   // nothing worth a record yet
+  const ks = new Set(keys); ks.add('n');
+  if (ks.has('fSkip') || ks.has('fr')) ks.add('fa');
+  if (ks.has('wSkip') || ks.has('wr')) ks.add('wa');
+  const patch = {};
+  for (const k of ks) patch[k] = vals[k] == null ? DEL : vals[k];
+  if (orig && orig.src === 'import'){            // an edited remaining weight replaces the old sheet's own intake value
+    if (ks.has('fr') && orig.fi != null && orig.fr !== f.fr) patch.fi = DEL;
+    if (ks.has('wr') && orig.wi != null && orig.wr !== f.wr) patch.wi = DEL;
+  }
+  if (S.me) patch.by = S.me; patch.at = new Date().toISOString();
+  const date = f.date;
+  writeQuiet(() => S.db.doc('cages/' + cid).update({ records: { [date]: patch } }), st => {
+    const el = $('#savestate'); if (el && view.v === 'cage' && view.c === cid && view.form.date === date) el.textContent = saveStateText(st);
+    if (st === 'saved' || st === 'queued'){ const d = $('#del'); if (d && view.form.date === date) d.hidden = false; }
+  });
 }
 </script>
 
@@ -743,14 +773,25 @@ function viewMice(app){
   if (!view.vals) view.vals = {};
   app.innerHTML = `<section class="card">
       <label class="f" for="m-date">称重日期<input class="in num" type="date" id="m-date"></label>
+      <div class="tiny muted" style="margin-top:4px">填完一只就自动保存；清空数字会删除这天的体重。</div>
       <div class="list" id="mrows" style="margin-top:6px"></div>
-      <button class="btn" id="msave" style="margin-top:12px">保存体重</button>
     </section>
     <div id="mended"></div>`;
   $('#m-date').value = view.date;
-  $('#m-date').onchange = e => { view.date = e.target.value; view.vals = {}; buildRows(); };
-  $('#msave').onclick = saveWeights;
-  if (!S.canWrite) $('#msave').disabled = true;
+  $('#m-date').onchange = e => { view.flush(); if (e.target.value) view.date = e.target.value; view.vals = {}; buildRows(); };
+  const timers = {};
+  const saveOne = (mid, date, raw) => {
+    clearTimeout(timers[mid]); delete timers[mid];
+    const v = toNum(raw), mark = $(`[data-st="${CSS.escape(mid)}"]`);
+    const cur = ((S.mice[mid] || {}).w || {})[date];
+    if (v == null && String(raw).trim() !== ''){ if (mark) mark.textContent = '⚠ 不是数字'; return; }
+    if (v != null && (v < 5 || v > 100)){ if (mark) mark.textContent = '⚠ 数值不对'; return; }
+    if (v === cur || (v == null && cur == null)) return;
+    writeQuiet(() => S.db.doc('mice/' + mid).update({ w: { [date]: v == null ? DEL : v } }), st => {
+      const m = $(`[data-st="${CSS.escape(mid)}"]`); if (m && view.v === 'mice' && view.date === date) m.textContent = st === 'saving' ? '…' : st === 'error' ? '⚠' : '✓';
+    });
+  };
+  view.flush = () => { for (const mid of Object.keys(timers)){ const t = timers[mid]; clearTimeout(t.id); saveOne(mid, t.date, t.raw); } };
   const buildRows = () => {
     const ms = activeMice(cid);
     $('#mrows').innerHTML = ms.length ? ms.map(([mid,m]) => {
@@ -758,9 +799,14 @@ function viewMice(app){
       const val = view.vals[mid] ?? (cur ?? '');
       return `<div class="mouse-row"><div><button class="linkbtn num" data-m="${esc(mid)}">${esc(m.code)}</button>
           <div class="tiny muted">${esc([m.sex, m.geno].filter(Boolean).join(' · '))} <span data-last="${esc(mid)}"></span></div></div>
-        <input class="in num" data-in="${esc(mid)}" inputmode="decimal" placeholder="g" value="${esc(val)}" aria-label="${esc(m.code)} 体重" ${S.canWrite?'':'disabled'}></div>`;
+        <div class="row" style="gap:6px"><input class="in num" data-in="${esc(mid)}" inputmode="decimal" placeholder="g" value="${esc(val)}" aria-label="${esc(m.code)} 体重" ${S.canWrite?'':'disabled'}><span class="tiny" data-st="${esc(mid)}" style="color:var(--accent);min-width:1.2em"></span></div></div>`;
     }).join('') : '<div class="muted small">这个笼子里没有在实验中的老鼠。点右上角“＋鼠”添加。</div>';
-    $('#mrows').querySelectorAll('[data-in]').forEach(i => i.oninput = () => { view.vals[i.dataset.in] = i.value; lastLines(); });
+    $('#mrows').querySelectorAll('[data-in]').forEach(i => {
+      const mid = i.dataset.in;
+      i.oninput = () => { view.vals[mid] = i.value; lastLines(); const date = view.date, raw = i.value;
+        clearTimeout((timers[mid] || {}).id); timers[mid] = { date, raw, id: setTimeout(() => saveOne(mid, date, raw), 1200) }; };
+      i.onchange = () => { const t = timers[mid]; saveOne(mid, t ? t.date : view.date, i.value); };
+    });
     $('#mrows').querySelectorAll('[data-m]').forEach(b => b.onclick = () => go({v:'mouse', m:b.dataset.m}));
     lastLines();
   };
@@ -782,14 +828,6 @@ function viewMice(app){
   buildRows();
   view._built = true;
 }
-async function saveWeights(){
-  const entries = Object.entries(view.vals).map(([mid,v]) => [mid, toNum(v)]).filter(([,v]) => v != null);
-  if (!entries.length){ toast('还没有填体重'); return; }
-  const bad = entries.find(([,v]) => v < 5 || v > 100); if (bad){ toast(`${S.mice[bad[0]].code} 的体重 ${bad[1]} g 看起来不对`); return; }
-  let n = 0;
-  for (const [mid,v] of entries){ const ok = await write(() => S.db.doc('mice/' + mid).update({ w: { [view.date]: v } })); if (ok) n++; else break; }
-  if (n) { toast(`已保存 ${n} 只的体重`); view.vals = {}; render(true); }
-}
 
 /* ---------- single mouse ---------- */
 function viewMouse(app){
@@ -797,7 +835,7 @@ function viewMouse(app){
   if (!m){ setBar('老鼠'); app.innerHTML = '<div class="card muted">找不到这只老鼠。</div>'; return; }
   const c = S.cages[m.cage] || {};
   setBar(m.code, (c.code || '') + (m.end ? ' · 已结束' : ''), { right:'<button class="iconbtn" id="medit">编辑</button>', bind:b => $('#medit',b).onclick = () => openMouseForm(mid) });
-  const ws = Object.entries(m.w||{}).sort((a,b) => a[0] < b[0] ? -1 : 1);
+  const ws = Object.entries(m.w||{}).filter(([d]) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort((a,b) => a[0] < b[0] ? -1 : 1);
   app.innerHTML = `<section class="card"><dl class="kv">
       <dt>笼号</dt><dd class="num">${esc(c.code||'–')}</dd><dt>性别 / 基因型</dt><dd>${esc(m.sex||'–')} / ${esc(m.geno||'–')}</dd>
       <dt>出生</dt><dd class="num">${esc(m.birth||'–')}</dd><dt>饮食 / 开始</dt><dd>${esc(m.diet||'–')} / <span class="num">${esc(m.dietStart||'–')}</span></dd>
@@ -811,12 +849,18 @@ function viewMouse(app){
       </tbody></table></div></section>
     <div class="row" style="gap:8px">
       ${m.end ? '<button class="btn ghost" id="mrevive">恢复为实验中</button>' : '<button class="btn danger" id="mend">标记实验结束 / 处死</button>'}
+    </div>
+    <div class="row" style="gap:8px">
+      <button class="btn ghost" id="mdel" style="color:var(--bad)">删除这只老鼠</button>
     </div>`;
   app.querySelectorAll('[data-del]').forEach(b => b.onclick = () => confirmBox(`删除 ${b.dataset.del} 的体重？`, '', async () => {
     const cur = S.mice[mid]; const w = Object.assign({}, cur.w); delete w[b.dataset.del];
     await write(() => S.db.doc('mice/' + mid).set(Object.assign({}, cur, {w})), '已删除'); render(true);
   }));
   const e = $('#mend'); if (e) e.onclick = () => openEndForm(mid);
+  $('#mdel').onclick = () => confirmBox(`删除 ${m.code}？`, `它的 ${ws.length} 条体重记录会一起删除，无法恢复。只是实验结束或处死的话，请用“标记实验结束”。`, async () => {
+    if (await write(() => S.db.doc('mice/' + mid).del(), '已删除')) back();
+  });
   const r = $('#mrevive'); if (r) r.onclick = () => confirmBox('把这只老鼠恢复为实验中？', '', async () => {
     const cur = Object.assign({}, S.mice[mid]); delete cur.end; delete cur.endNote;
     await write(() => S.db.doc('mice/' + mid).set(cur), '已恢复'); render(true);
@@ -845,19 +889,29 @@ function slug(s){ return s.trim().replace(/[^A-Za-z0-9_\-.~:@+]/g, '_'); }
 function openCageForm(cid, gid){
   const c = cid ? S.cages[cid] : { code:'', group:gid || 'hfd', dietStart:'', archived:false };
   modal(`<h3>${cid ? '笼子设置' : '添加笼子'}</h3>
-    <label class="f" for="cf-code">笼号<input class="in num" id="cf-code" value="${esc(c.code)}" ${cid?'disabled':''} placeholder="STNM0-00455"></label>
+    <label class="f" for="cf-code">笼号<input class="in num" id="cf-code" value="${esc(c.code)}" placeholder="STNM0-00455"></label>
     <label class="f" for="cf-g">饮食类型<select class="in" id="cf-g">${groupOptions(c.group)}</select></label>
     <label class="f" for="cf-ds">饮食开始日期（用来算第几周）<input class="in num" type="date" id="cf-ds" value="${esc(c.dietStart||'')}"></label>
     ${cid ? `<label class="toggle"><input type="checkbox" id="cf-arch" ${c.archived?'checked':''}>此笼实验已结束（归档）</label>` : ''}
-    <div class="row" style="gap:8px"><button class="btn ghost" id="cf-x">取消</button><button class="btn" id="cf-ok">保存</button></div>`,
+    <div class="row" style="gap:8px"><button class="btn ghost" id="cf-x">取消</button><button class="btn" id="cf-ok">保存</button></div>
+    ${cid ? '<button class="btn ghost" id="cf-del" style="color:var(--bad)">删除这个笼子</button>' : ''}`,
   (r, close) => {
     $('#cf-x',r).onclick = close;
+    const del = $('#cf-del',r);
+    if (del) del.onclick = () => {
+      const ms = allMice(cid); close();
+      if (ms.length){ confirmBox(`${c.code} 里还有 ${ms.length} 只老鼠`, '请先在“称体重”页把它们移到别的笼子（老鼠页 → 编辑 → 所在笼），或删除它们，然后再删笼子。', () => {}); return; }
+      const nRec = Object.keys(c.records || {}).length;
+      confirmBox(`删除笼子 ${c.code}？`, nRec ? `这个笼子的 ${nRec} 条饮食饮水记录会一起删除，无法恢复。` : '这个笼子没有记录。', async () => {
+        if (await write(() => S.db.doc('cages/' + cid).del(), '已删除笼子')){ if (view.v === 'cage' && view.c === cid) back(); else render(true); }
+      });
+    };
     $('#cf-ok',r).onclick = async () => {
       const code = $('#cf-code',r).value.trim(); if (!code){ toast('请填笼号'); return; }
       const id = cid || 'c-' + slug(code);
       if (!cid && S.cages[id]){ toast('这个笼号已经存在'); return; }
       const data = { group: $('#cf-g',r).value, dietStart: $('#cf-ds',r).value || null };
-      if (cid) data.archived = $('#cf-arch',r).checked;
+      if (cid){ data.archived = $('#cf-arch',r).checked; data.code = code; }
       const ok = cid ? await write(() => S.db.doc('cages/' + id).update(data), '已保存')
                      : await write(() => S.db.doc('cages/' + id).set(Object.assign({ code, archived:false, records:{} }, data)), '已添加笼子');
       if (ok){ close(); render(true); }
@@ -961,23 +1015,46 @@ function backupData(){
   for (const col of ['groups','cages','mice']) for (const [id,d] of Object.entries(S[col])) docs.push({ path: col + '/' + id, data: d });
   return { app:'mouse-diet', version:1, exportedAt:new Date().toISOString(), docs };
 }
+/* Import file format: { docs: [ op, ... ] } where op is one of
+     { path, data }            replace the whole document
+     { path, merge: {...} }    write only these fields (nested maps merge)
+     { path, deleteFields: [["w","2026-01-01"], ...] }   remove these fields
+     { path, delete: true }    delete the document                                  */
+function cleanImportList(list){
+  return (list || []).filter(x => x && typeof x.path === 'string' && /^(groups|cages|mice)\/[^/]+$/.test(x.path) &&
+    (x.delete === true || (x.data && typeof x.data === 'object') || (x.merge && typeof x.merge === 'object') || Array.isArray(x.deleteFields)));
+}
+async function applyImport(list, onProgress){
+  const fsdb = F.fs.getFirestore();
+  for (let i = 0; i < list.length; i += 400){
+    const batch = F.fs.writeBatch(fsdb);
+    for (const x of list.slice(i, i+400)){
+      const ref = F.fs.doc(fsdb, ...x.path.split('/'));
+      if (x.delete) batch.delete(ref);
+      else if (x.data) batch.set(ref, x.data);
+      else if (x.merge) batch.set(ref, x.merge, { merge: true });
+      else if (x.deleteFields && x.deleteFields.length){
+        const a = x.deleteFields.flatMap(f => [new F.fs.FieldPath(...f), F.fs.deleteField()]);
+        batch.update(ref, a[0], a[1], ...a.slice(2));
+      }
+    }
+    onProgress && onProgress(Math.min(i+400, list.length), list.length);
+    await batch.commit();
+  }
+  return list.length;
+}
 async function importFile(file){
   const msg = $('#impmsg'); if (!file) return;
   let list;
   try { const j = JSON.parse(await file.text()); list = Array.isArray(j) ? j : j.docs; } catch(e){ msg.textContent = '文件读不出来：不是有效的 JSON。'; return; }
-  list = (list || []).filter(x => x && typeof x.path === 'string' && /^(groups|cages|mice)\/[^/]+$/.test(x.path) && x.data && typeof x.data === 'object');
+  list = cleanImportList(list);
   if (!list.length){ msg.textContent = '文件里没有可导入的数据。'; return; }
-  confirmBox(`导入 ${list.length} 条数据？`, '同名的饮食类型、笼子和老鼠会被覆盖。', async () => {
-    const fsdb = F.fs.getFirestore();
+  const nDel = list.filter(x => x.delete).length;
+  confirmBox(`导入 ${list.length} 条数据？`, '文件里写到的饮食类型、笼子和老鼠会按文件更新。' + (nDel ? `其中 ${nDel} 条是删除。` : ''), async () => {
     try {
-      for (let i = 0; i < list.length; i += 400){
-        const batch = F.fs.writeBatch(fsdb);
-        list.slice(i, i+400).forEach(x => batch.set(F.fs.doc(fsdb, ...x.path.split('/')), x.data));
-        msg.textContent = `正在导入 ${Math.min(i+400, list.length)}/${list.length}…`;
-        await batch.commit();
-      }
-      msg.textContent = `已导入 ${list.length} 条数据。`; toast('导入完成');
-    } catch(e){ msg.textContent = '导入失败：' + ((e && e.code) || e); }
+      const n = await applyImport(list, (k, t) => { const m = $('#impmsg'); if (m) m.textContent = `正在导入 ${k}/${t}…`; });
+      toast(`导入完成：${n} 条`); const m = $('#impmsg'); if (m) m.textContent = `已导入 ${n} 条数据。`;
+    } catch(e){ const m = $('#impmsg'); const t = '导入失败：' + ((e && e.code) || e); if (m) m.textContent = t; toast(t); }
   });
 }
 function openGroupForm(gid){
@@ -986,12 +1063,20 @@ function openGroupForm(gid){
     <label class="f" for="gf-n">名称（饲料 + 饮水）<input class="in" id="gf-n" value="${esc(g.name)}" placeholder="例如 HFD + L-NAME"></label>
     <label class="f" for="gf-d">说明<input class="in" id="gf-d" value="${esc(g.desc||'')}"></label>
     <label class="f" for="gf-w">计划实验周数<input class="in num" id="gf-w" inputmode="numeric" value="${esc(g.weeks||22)}"></label>
-    <div class="row" style="gap:8px"><button class="btn ghost" id="gf-x">取消</button><button class="btn" id="gf-ok">保存</button></div>`,
+    <label class="toggle"><input type="checkbox" id="gf-nw" ${g.noWater?'checked':''}>不记录饮水（只记饲料）</label>
+    <div class="row" style="gap:8px"><button class="btn ghost" id="gf-x">取消</button><button class="btn" id="gf-ok">保存</button></div>
+    ${gid ? '<button class="btn ghost" id="gf-del" style="color:var(--bad)">删除这个饮食类型</button>' : ''}`,
   (r, close) => {
     $('#gf-x',r).onclick = close;
+    const del = $('#gf-del',r);
+    if (del) del.onclick = () => {
+      const n = Object.values(S.cages).filter(c => c.group === gid).length; close();
+      if (n){ confirmBox(`“${g.name}”里还有 ${n} 个笼子`, '包括已结束的笼子。请先删除这些笼子，或在笼子设置里把它们改到别的饮食类型。', () => {}); return; }
+      confirmBox(`删除饮食类型“${g.name}”？`, '', async () => { if (await write(() => S.db.doc('groups/' + gid).del(), '已删除')) render(true); });
+    };
     $('#gf-ok',r).onclick = async () => {
       const name = $('#gf-n',r).value.trim(); if (!name){ toast('请填名称'); return; }
-      const data = { name, desc: $('#gf-d',r).value.trim(), weeks: toNum($('#gf-w',r).value) || 22 };
+      const data = { name, desc: $('#gf-d',r).value.trim(), weeks: toNum($('#gf-w',r).value) || 22, noWater: $('#gf-nw',r).checked };
       const id = gid || ('g-' + Date.now().toString(36));
       const ok = gid ? await write(() => S.db.doc('groups/' + id).update(data), '已保存') : await write(() => S.db.doc('groups/' + id).set(Object.assign({ order: g.order }, data)), '已添加');
       if (ok){ close(); render(true); }
@@ -1034,15 +1119,17 @@ function buildWorkbook(all){
           r.wr, r.wa, r.wa == null ? '' : (wAdd ? '是' : '未换'), r2(p.water.cage), r2(p.water.perMouse), r2(p.water.perDay), r2(p.water.week), r.note || '', r.src === 'import' ? '旧表' : 'App']);
       }
     }
-    const ws = XLSX.utils.aoa_to_sheet(rows);
-    ws['!cols'] = head.map((h,i) => ({ wch: i===0 ? 14 : i===19 ? 40 : 11 }));
+    const keep = (row) => g.noWater ? row.filter((_, i) => i < 12 || i > 18) : row;   // groups without water: drop the 7 water columns
+    const ws = XLSX.utils.aoa_to_sheet(rows.map(keep));
+    ws['!cols'] = keep(head.map((h,i) => ({ wch: i===0 ? 14 : i===19 ? 40 : 11 })));
     ws['!freeze'] = { xSplit:2, ySplit:1 };
     XLSX.utils.book_append_sheet(wb, ws, sheetName(g.name));
   }
   // weights
   const mice = Object.entries(S.mice).filter(([,m]) => { const c = S.cages[m.cage]; return all || (c && !c.archived && !m.end); })
     .sort((a,b) => ((S.cages[a[1].cage]||{}).code||'').localeCompare((S.cages[b[1].cage]||{}).code||'') || a[1].code.localeCompare(b[1].code));
-  const dates = [...new Set(mice.flatMap(([,m]) => Object.keys(m.w||{})))].sort();
+  const isDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d);
+  const dates = [...new Set(mice.flatMap(([,m]) => Object.keys(m.w||{}).filter(isDate)))].sort();
   const wrows = [['饮食类型','笼号','老鼠编号','性别','基因型','状态', ...dates]];
   for (const [,m] of mice){ const c = S.cages[m.cage] || {};
     wrows.push([(S.groups[c.group]||{}).name || '', c.code || '', m.code, m.sex, m.geno, m.end ? '结束 ' + m.end : '实验中', ...dates.map(d => (m.w||{})[d] ?? null)]); }
@@ -1050,10 +1137,10 @@ function buildWorkbook(all){
   XLSX.utils.book_append_sheet(wb, wsw, sheetName('体重'));
   // weights by diet week (week 1 = diet start), so cohorts line up
   const wkOf = (m, d) => m.dietStart ? Math.floor(diffDays(m.dietStart, d) / 7) + 1 : null;
-  const maxWk = Math.max(0, ...mice.flatMap(([,m]) => Object.keys(m.w||{}).map(d => wkOf(m, d) || 0)));
+  const maxWk = Math.max(0, ...mice.flatMap(([,m]) => Object.keys(m.w||{}).filter(isDate).map(d => wkOf(m, d) || 0)));
   const krows = [['饮食类型','笼号','老鼠编号','性别','基因型','饮食开始','状态', ...Array.from({length:maxWk}, (_,i) => '第' + (i+1) + '周')]];
   for (const [,m] of mice){ if (!m.dietStart) continue; const c = S.cages[m.cage] || {}; const byWk = {};
-    for (const [d,v] of Object.entries(m.w||{})){ const k = wkOf(m, d); if (k >= 1) byWk[k] = v; }
+    for (const [d,v] of Object.entries(m.w||{})){ if (!isDate(d)) continue; const k = wkOf(m, d); if (k >= 1) byWk[k] = v; }
     krows.push([(S.groups[c.group]||{}).name || '', c.code || '', m.code, m.sex, m.geno, m.dietStart, m.end ? '结束 ' + m.end : '实验中', ...Array.from({length:maxWk}, (_,i) => byWk[i+1] ?? null)]); }
   if (krows.length > 1){ const wsk = XLSX.utils.aoa_to_sheet(krows); wsk['!cols'] = [{wch:14},{wch:14},{wch:13},{wch:5},{wch:7},{wch:11},{wch:14}, ...Array.from({length:maxWk}, () => ({wch:7}))];
     XLSX.utils.book_append_sheet(wb, wsk, sheetName('体重(按饮食周数)')); }
